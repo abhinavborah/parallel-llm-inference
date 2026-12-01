@@ -1,8 +1,8 @@
 # Business Requirements Document: Pipeline-Parallel LLM Inference with Fault Recovery
 
 **Project:** parallel LLM inference (course topic 38)
-**Version:** 1.2 (draft for review by both members)
-**Date:** 2026-10-26
+**Version:** 1.8 (final for submission)
+**Date:** 2026-12-01
 **Authors:** project team (two members)
 **Baseline:** the scope proposal submitted to the course TA. Where this document and the scope proposal differ, the scope proposal governs until both members agree a change.
 
@@ -93,6 +93,8 @@ Division of work is balanced by estimated effort (A about 14 days, B about 15 da
 
 The plan assumed a start on 2026-10-12 and 45 days, ending about 2026-11-25. The course has not released the dates; the probable submission deadline is now 2026-11-15 and the demo is probably around 2026-11-20, both reported by Member B and not confirmed by the course (N8, R10.1, #70). The table below keeps its original dates: W6 and the buffer fall after 2026-11-15 and are to be pulled forward, and no story is cut. Shift this table once the real dates are known. A week is not done until its exit criteria pass.
 
+The table below is the snapshot of 2026-10-26, kept for history. Final dates are in R10.1: submission 2026-12-01, demo 2026-12-02. The outcome of each requirement is in sections 10 and 11 of `docs/report.md`.
+
 | Week | Dates | Deliverables | Exit criteria | Status on 2026-10-26 |
 |---|---|---|---|---|
 | W1 | Oct 12 to 18 | Repository, uv lockfile on both OSes; own Llama forward for SmolLM2-135M; single-process reference; in-process two-stage split; protocol schema frozen; fault injector skeleton | Own forward matches the pinned reference library (max logit difference under 1e-4, same tokens on 20 prompts); in-process split equals single-process exactly; prefill chunking test decides replay shape | Not met. Code has not started. |
@@ -178,7 +180,7 @@ A story is Done when all of these hold:
 
 ## 8. Requirements by epic
 
-Priority: Must (P0 on the board), Should (P1), Could (P2). Week: the roadmap week in which the item was planned (section 6). Owner: A is Member A (macOS host), B is Member B (Windows host); every owner is unconfirmed until both members agree the split. Source: Spec R<n> is a course specification clause; "Proposal" with a goal id is the scope proposal; E<n> as experiment id, D<n>, N<n> and TA<n> as in the Terms table.
+Priority: Must (P0 on the board), Should (P1), Could (P2). Week: the roadmap week in which the item was planned (section 6). Owner: A is Member A (macOS host), B is Member B (Windows host); every owner is unconfirmed until both members agree the split. Owners marked (unconfirmed) are the planned split; who built each module is in the report's contribution table. Source: Spec R<n> is a course specification clause; "Proposal" with a goal id is the scope proposal; E<n> as experiment id, D<n>, N<n> and TA<n> as in the Terms table.
 
 ### Epic E1. Foundations and environment
 
@@ -195,7 +197,7 @@ Priority: Must (P0 on the board), Should (P1), Could (P2). Week: the roadmap wee
 | R1.9 | Script that downloads the pinned model files (SmolLM2-135M-Instruct, Qwen3-0.6B) with checksum verification, into a folder that is not tracked by git. | Must | W1 | B (unconfirmed) | Proposal PG5; G6 |
 | R1.10 | Run-record writer used by every script (fields in section 7.3); `.gitignore` excludes weights and run outputs. | Must | W1 | A (unconfirmed) | Section 7.3 |
 | R1.11 | Decision TA1: is the model ours to choose or supplied? Blocks the final model choice in R1.12. Status: decided 2026-11-01 (#8): the model is ours to choose. | Must | W1 | A and B (unconfirmed) | TA1; Spec R1 |
-| R1.12 | Decision D1: confirm SmolLM2-135M for development and Qwen3-0.6B as the headline model, and use one wording for it across all project documents. Fallbacks: SmolLM2-360M, GPT-2, Qwen3-1.7B with role swap. Status: decided 2026-11-03 (#9): SmolLM2-135M-Instruct for development and tests, Qwen3-0.6B for headline runs; fallback SmolLM2-360M if a Qwen3-0.6B Stage 0 does not fit Host B after #7, Qwen3-1.7B stays stretch, GPT-2 dropped. Update 2026-11-07 (#61): presented runs use SmolLM2-135M until the pipeline, recovery and the main experiments work end to end; Qwen3-0.6B stays pinned and tested and the presented runs switch back to it if time and the Host B budget allow. | Must | W1 | A and B (unconfirmed) | D1; Proposal goals |
+| R1.12 | Decision D1: confirm SmolLM2-135M for development and Qwen3-0.6B as the headline model, and use one wording for it across all project documents. Fallbacks: SmolLM2-360M, GPT-2, Qwen3-1.7B with role swap. Status: decided 2026-11-03 (#9): SmolLM2-135M-Instruct for development and tests, Qwen3-0.6B for headline runs; fallback SmolLM2-360M if a Qwen3-0.6B Stage 0 does not fit Host B after #7, Qwen3-1.7B stays stretch, GPT-2 dropped. Update 2026-11-07 (#61): presented runs use SmolLM2-135M until the pipeline, recovery and the main experiments work end to end; Qwen3-0.6B stays pinned and tested and the presented runs switch back to it if time and the Host B budget allow. Final 2026-11-26 (#65): SmolLM2-135M for every run; Qwen3-0.6B stays pinned and tested but is not presented. | Must | W1 | A and B (unconfirmed) | D1; Proposal goals |
 | R1.13 | Decision TA2: is a gateway as a third process acceptable alongside the two workers? If not, the gateway role moves into a worker. Status: decided 2026-11-01 (#10): the gateway is a separate process; the specification limits only the workers. | Should | W1 | A and B (unconfirmed) | TA2; Spec R1 |
 | R1.14 | Decision TA3: is bit-exact equality per host, with cross-host equality reported as agreement, acceptable? Status: decided 2026-11-01 (#11): bit-exact per host at batch 1, agreement across hosts. | Should | W1 | A and B (unconfirmed) | TA3; Spec R13; G3 |
 
@@ -356,7 +358,7 @@ Priority: Must (P0 on the board), Should (P1), Could (P2). Week: the roadmap wee
 
 | ID | Requirement | Priority | Week | Owner | Source |
 |---|---|---|---|---|---|
-| R10.1 | Decision N8: confirm the real submission and demo dates with the course. The plan assumed about 2026-11-25. Status: the course has not released the dates; the probable submission deadline is 2026-11-15 and the demo is probably around 2026-11-20 (reported by Member B on 2026-11-07, not confirmed by the course, #70). Blocks re-baselining section 6. | Must | W3 | A and B (unconfirmed) | Roadmap assumption |
+| R10.1 | Decision N8: confirm the real submission and demo dates with the course. The plan assumed about 2026-11-25. Status: the course has not released the dates; the probable submission deadline is 2026-11-15 and the demo is probably around 2026-11-20 (reported by Member B on 2026-11-07, not confirmed by the course, #70). Blocks re-baselining section 6. Status update 2026-12-01: submission 2026-12-01, demo 2026-12-02. | Must | W3 | A and B (unconfirmed) | Roadmap assumption |
 | R10.2 | Final report: description, architecture, protocol, guarantees, results with plots, limitations. Each member writes the sections for their own components and experiments; introduction and conclusion are joint. | Must | W6 | A and B (unconfirmed) | Proposal deliverables |
 | R10.3 | A contribution table in the report that matches the git history and this document's owners. | Must | W6 | A and B (unconfirmed) | Contribution rule |
 | R10.4 | Evidence table: each of Spec R1 to Spec R16 cites a test, a run or a plot. | Must | W6 | A and B (unconfirmed) | O9 |
@@ -473,3 +475,4 @@ Items reported by one member and not yet confirmed by the other are marked uncon
 | 1.5 | 2026-11-26 | Network decision changed (#123): college Wi-Fi primary with the Windows firewall on, phone hotspot fallback; "LAN" in section 3, R1.8, R8.3, R8.5 and K5 updated. |
 | 1.6 | 2026-11-27 | D12 decided (#63): the spare Linux MacBook is unused (R8.13); R1.7 states the 64 MiB KV margin (#139). |
 | 1.7 | 2026-11-27 | R6.14 reworded by both members (#52): the request completes unchanged and the replay waits for the slower restart, instead of a longer recovery time, which a test cannot check reliably. |
+| 1.8 | 2026-12-01 | Final for submission: header, key dates marked as the 2026-10-26 snapshot, R10.1 dates (submission 2026-12-01, demo 2026-12-02), R1.12 final model (SmolLM2-135M for every run, decided 2026-11-26), and a note that the owners are the planned split. |
