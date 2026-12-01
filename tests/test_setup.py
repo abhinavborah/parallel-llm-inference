@@ -11,9 +11,9 @@ A_IP, B_IP = "192.168.1.10", "192.168.1.20"
 TEMPLATE = config.DEFAULT_PATH.read_text(encoding="utf-8")
 
 
-def write(tmp_path, network="college-wifi"):
+def write(tmp_path, mine=("gateway", "stage1"), network="college-wifi"):
     path = tmp_path / "hosts.local.toml"
-    setup.write_hosts(path, setup.hosts_text(TEMPLATE, A_IP, B_IP, network), force=False)
+    setup.write_hosts(path, setup.hosts_text(TEMPLATE, mine, A_IP, B_IP, network), force=False)
     return path
 
 
@@ -25,38 +25,151 @@ def test_hosts_file_follows_the_role_layout(tmp_path):
     assert (hosts.gateway.host, hosts.stage1.host, hosts.stage0.host) == (A_IP, A_IP, B_IP)
     for role in config.ROLES:
         assert getattr(hosts, role).port == getattr(committed, role).port
+    # What the demo needs: each supervisor with its stage, the dashboard on 127.0.0.1.
     assert config.supervisor_endpoint(0, path) == config.Endpoint(B_IP, 50061)
     assert config.supervisor_endpoint(1, path) == config.Endpoint(A_IP, 50062)
     assert config.dashboard_endpoint(path) == config.Endpoint("127.0.0.1", 50080)
 
 
 def test_only_host_and_network_lines_change():
-    text = setup.hosts_text(TEMPLATE, A_IP, B_IP, "lan")
-    # Everything but the host and network lines is the committed file.
-    keep = [line for line in TEMPLATE.splitlines() if not line.startswith(("host =", "network ="))]
-    assert [line for line in text.splitlines() if not line.startswith(("host =", "network ="))] == (
-        keep
-    )
+    text = setup.hosts_text(TEMPLATE, ["gateway", "stage1"], A_IP, B_IP, "lan")
+    keep = ("host =", "network =")
+    assert [line for line in text.splitlines() if not line.startswith(keep)] == [
+        line for line in TEMPLATE.splitlines() if not line.startswith(keep)
+    ]
     assert text.count('host = "127.0.0.1"') == 1  # the dashboard
 
 
-def test_main_writes_the_same_file_on_each_laptop(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    "mine",
+    [[], ["gateway"], ["stage0"], ["stage1"], ["gateway", "stage0"], ["stage0", "stage1"]],
+)
+def test_the_other_laptop_gets_the_rest_and_writes_the_same_file(mine):
+    theirs = setup.others(mine)
+    assert sorted(mine + theirs) == sorted(config.ROLES)
+    here = setup.hosts_text(TEMPLATE, mine, A_IP, B_IP, "lan")
+    there = setup.hosts_text(TEMPLATE, theirs, B_IP, A_IP, "lan")
+    assert here == there
+    assert setup.layout(here) == setup.layout(there)
+
+
+def test_layout_line():
+    text = setup.hosts_text(TEMPLATE, ["gateway", "stage1"], A_IP, B_IP, "lan")
+    assert setup.layout(text) == f"gateway, stage1 on {A_IP}; stage0 on {B_IP}"
+    text = setup.hosts_text(TEMPLATE, [], A_IP, B_IP, "lan")
+    assert setup.layout(text) == f"gateway, stage0, stage1 on {B_IP}"
+
+
+@pytest.fixture
+def quiet_main(monkeypatch):
+    """main without downloads, firewall queries or the KV check, as a laptop at A_IP."""
     monkeypatch.setattr(setup, "ensure_model", lambda name: None)
     monkeypatch.setattr(setup, "firewall_step", lambda *args: None)
+    monkeypatch.setattr(setup, "stage0_fits", lambda name: True)
+    monkeypatch.setattr(launch, "this_laptop", lambda: {"127.0.0.1", A_IP})
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    monkeypatch.setenv("PLLM_CONFIG", str(config.DEFAULT_PATH))
+
+
+def run_main(tmp_path, monkeypatch, *argv):
+    path = tmp_path / "hosts.local.toml"
+    monkeypatch.setattr(setup, "LOCAL_PATH", path)
+    setup.main(["--peer", B_IP, "--self", A_IP, *argv])
+    return path
+
+
+def test_main_writes_the_same_file_on_each_laptop(tmp_path, monkeypatch, quiet_main, capsys):
     texts = []
-    for role, own, peer in (("a", A_IP, B_IP), ("b", B_IP, A_IP)):
-        path = tmp_path / role / "hosts.local.toml"
+    for name, own, peer, role in (("a", A_IP, B_IP, "a"), ("b", B_IP, A_IP, "b")):
+        path = tmp_path / name / "hosts.local.toml"
         path.parent.mkdir()
         monkeypatch.setattr(setup, "LOCAL_PATH", path)
-        monkeypatch.setattr(setup, "own_ip", lambda peer, own=own: own)
         monkeypatch.setattr(launch, "this_laptop", lambda own=own: {"127.0.0.1", own})
-        monkeypatch.setenv("PLLM_CONFIG", str(config.DEFAULT_PATH))
-        setup.main(["--role", role, "--peer", peer, "--network", "college-wifi"])
+        setup.main(["--role", role, "--peer", peer, "--self", own])
         texts.append(path.read_text(encoding="utf-8"))
     assert texts[0] == texts[1]
     out = capsys.readouterr().out
-    assert "--roles gateway stage1 --dashboard --heartbeat-timeout 5" in out
-    assert "uv run python -m pllm.launch smollm2-135m --roles stage0" in out
+    assert out.count(f"Layout: gateway, stage1 on {A_IP}; stage0 on {B_IP}") == 2
+
+
+@pytest.mark.parametrize(
+    ("argv", "command"),
+    [
+        (
+            ["--role", "a"],
+            "uv run python -m pllm.launch smollm2-135m --roles gateway stage1 --dashboard "
+            "--heartbeat-timeout 5",
+        ),
+        (["--role", "b"], "uv run python -m pllm.launch smollm2-135m --roles stage0"),
+        (
+            ["--roles", "stage1", "stage0", "--model", "qwen3-0.6b"],
+            "uv run python -m pllm.launch qwen3-0.6b --roles stage0 stage1",
+        ),
+        (
+            ["--roles", "gateway"],
+            "uv run python -m pllm.launch smollm2-135m --roles gateway --dashboard "
+            "--heartbeat-timeout 5",
+        ),
+        (["--roles"], "(nothing to launch on this laptop)"),
+    ],
+)
+def test_main_prints_the_launch_command_for_the_roles(
+    tmp_path, monkeypatch, quiet_main, capsys, argv, command
+):
+    run_main(tmp_path, monkeypatch, *argv)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == f"  {command}"
+
+
+def test_launch_command_text():
+    assert setup.launch_command("m", [], False) is None
+    assert (
+        setup.launch_command("m", ["stage1"], True)
+        == "uv run python -m pllm.launch m --roles stage1"
+    )
+    assert setup.launch_command("m", ["gateway", "stage0"], True) == (
+        "uv run python -m pllm.launch m --roles gateway stage0 --dashboard "
+        "--heartbeat-timeout 5 --no-kv-admission"
+    )
+
+
+@pytest.mark.parametrize(
+    ("roles", "warned", "flag"),
+    [(["stage0"], True, False), (["gateway", "stage1"], True, True), (["stage1"], False, False)],
+)
+def test_a_stage0_that_does_not_fit_warns(
+    tmp_path, monkeypatch, quiet_main, capsys, roles, warned, flag
+):
+    monkeypatch.setattr(setup, "stage0_fits", lambda name: False)
+    run_main(tmp_path, monkeypatch, "--roles", *roles, "--model", "qwen3-0.6b")
+    out = capsys.readouterr().out
+    assert ("0.7 GiB Host B budget" in out) == warned
+    assert out.splitlines()[-1].endswith("--no-kv-admission") == flag
+
+
+def test_role_and_roles_together_are_rejected(tmp_path, monkeypatch, quiet_main, capsys):
+    with pytest.raises(SystemExit):
+        run_main(tmp_path, monkeypatch, "--role", "a", "--roles", "stage0")
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_an_unknown_role_is_rejected(tmp_path, monkeypatch, quiet_main, capsys):
+    with pytest.raises(SystemExit):
+        run_main(tmp_path, monkeypatch, "--roles", "stage2")
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_repeated_roles_count_once():
+    assert setup.ordered(["stage1", "gateway", "stage1"]) == ["gateway", "stage1"]
+
+
+def test_questions_ask_again_until_answered(monkeypatch):
+    answers = iter(["maybe", "y", "2", "1", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    monkeypatch.setattr("sys.stdin", type("Tty", (), {"isatty": staticmethod(lambda: True)}))
+    args = setup.argparse.Namespace(role=None, roles=None, model=None)
+    assert setup.ask_roles(args) == ["gateway", "stage1"]
+    assert setup.ask_model(args) == "smollm2-135m"  # an empty answer takes the default
 
 
 @pytest.mark.parametrize(
@@ -80,15 +193,13 @@ def test_parse_ip_accepts_the_other_laptop():
     assert setup.parse_ip(f" {B_IP} ", {A_IP}) == B_IP
 
 
-def test_main_rejects_own_address_as_peer(monkeypatch, capsys):
-    monkeypatch.setattr(launch, "this_laptop", lambda: {"127.0.0.1", A_IP})
+def test_main_rejects_own_address_as_peer(monkeypatch, quiet_main, capsys):
     with pytest.raises(SystemExit):
         setup.main(["--role", "a", "--peer", A_IP])
     assert "own address" in capsys.readouterr().err
 
 
-def test_main_rejects_a_self_address_not_on_this_laptop(monkeypatch, capsys):
-    monkeypatch.setattr(launch, "this_laptop", lambda: {"127.0.0.1", A_IP})
+def test_main_rejects_a_self_address_not_on_this_laptop(monkeypatch, quiet_main, capsys):
     with pytest.raises(SystemExit):
         setup.main(["--role", "a", "--peer", B_IP, "--self", "192.168.1.99"])
     assert "not an address of this laptop" in capsys.readouterr().err
@@ -97,7 +208,7 @@ def test_main_rejects_a_self_address_not_on_this_laptop(monkeypatch, capsys):
 def test_overwrite_refused_without_force(tmp_path, capsys):
     path = write(tmp_path)
     capsys.readouterr()
-    other = setup.hosts_text(TEMPLATE, A_IP, "192.168.1.30", "lan")
+    other = setup.hosts_text(TEMPLATE, ["gateway", "stage1"], A_IP, "192.168.1.30", "lan")
     with pytest.raises(SystemExit, match="--force"):
         setup.write_hosts(path, other, force=False)
     out = capsys.readouterr().out
@@ -107,23 +218,32 @@ def test_overwrite_refused_without_force(tmp_path, capsys):
     assert config.load(path).stage0.host == "192.168.1.30"
 
 
+def test_unparsable_old_file_is_still_refused(tmp_path):
+    path = tmp_path / "hosts.local.toml"
+    path.write_text("not = [toml", encoding="utf-8")
+    text = setup.hosts_text(TEMPLATE, ["stage0"], A_IP, B_IP, "lan")
+    with pytest.raises(SystemExit, match="--force"):
+        setup.write_hosts(path, text, force=False)
+
+
 def test_same_file_is_left_unchanged(tmp_path, capsys):
     path = write(tmp_path)
     setup.write_hosts(path, path.read_text(encoding="utf-8"), force=False)
     assert "unchanged" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("missing", [["--peer", B_IP], ["--role", "a"]])
-def test_missing_argument_without_a_terminal_is_an_error(monkeypatch, missing):
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    monkeypatch.setattr(launch, "this_laptop", lambda: {"127.0.0.1", A_IP})
-    with pytest.raises(SystemExit, match="required when not run from a terminal"):
-        setup.main(missing)
+@pytest.mark.parametrize(
+    ("argv", "name"),
+    [(["--peer", B_IP], "--roles or --role"), (["--role", "a"], "--peer")],
+)
+def test_missing_argument_without_a_terminal_is_an_error(monkeypatch, quiet_main, argv, name):
+    with pytest.raises(SystemExit, match=f"{name} is required when not run from a terminal"):
+        setup.main(argv)
 
 
 def test_windows_firewall_rule_text():
     programs = [r"C:\Python\cpython-3.12\python.exe", r"C:\Python\3.12\python.exe"]
-    lines = setup.firewall_rules(programs, [50051, 50061], A_IP, "Private")
+    lines = setup.firewall_rules(programs, "pllm stage0", [50051, 50061], A_IP, "Private")
     assert lines == [
         'New-NetFirewallRule -DisplayName "pllm stage0" -Direction Inbound -Protocol TCP '
         f'-LocalPort 50051,50061 -Program "{p}" -RemoteAddress {A_IP} -Profile Private '
@@ -132,17 +252,23 @@ def test_windows_firewall_rule_text():
     ]
 
 
-def test_firewall_step_on_windows_fills_in_the_profile(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize(
+    ("roles", "ports"),
+    [(["stage0"], "50051,50061"), (["gateway", "stage1"], "50050,50052,50062")],
+)
+def test_firewall_step_on_windows_fills_in_ports_and_profile(
+    tmp_path, monkeypatch, capsys, roles, ports
+):
     path = write(tmp_path)
     monkeypatch.setenv("PLLM_CONFIG", str(path))
     monkeypatch.setattr("sys.platform", "win32")
     report = {"allowed": {"Private": {}}, "firewall_on": {"Private": True}}
     monkeypatch.setattr(setup.netcheck, "firewall", lambda wanted: report)
     monkeypatch.setattr(setup.netcheck, "interpreters", lambda: [r"C:\Python\python.exe"])
-    setup.firewall_step("b", A_IP, path)
+    setup.firewall_step(roles, A_IP)
     out = capsys.readouterr().out
     assert (
-        r'-LocalPort 50051,50061 -Program "C:\Python\python.exe" '
+        f'-LocalPort {ports} -Program "C:\\Python\\python.exe" '
         f"-RemoteAddress {A_IP} -Profile Private -Action Allow"
     ) in out
 
@@ -170,7 +296,7 @@ def free_port() -> int:
 
 
 def test_probe_serves_this_laptop_and_probes_the_other(tmp_path, monkeypatch):
-    # Host B's half: the other laptop's gateway and Stage 1 are echo servers here.
+    # Stage 0's half: the other laptop's gateway and Stage 1 are echo servers here.
     stop = threading.Event()
     peer_ports = []
     for _ in range(2):
@@ -198,17 +324,10 @@ def test_probe_serves_this_laptop_and_probes_the_other(tmp_path, monkeypatch):
 
     monkeypatch.setattr("builtins.input", enter)
     try:
-        setup.probe("b")
+        setup.probe(["stage0"], ["gateway", "stage1"])
     finally:
         stop.set()
     assert echoed == [b"ping"]
     (path,) = (tmp_path / "runs").glob("*-network-check.json")
     rec = json.loads(path.read_text(encoding="utf-8"))
     assert rec["status"] == "ok" and set(rec["results"]) == {"stage1", "gateway"}
-
-
-def test_unparsable_old_file_is_still_refused(tmp_path):
-    path = tmp_path / "hosts.local.toml"
-    path.write_text("not = [toml", encoding="utf-8")
-    with pytest.raises(SystemExit, match="--force"):
-        setup.write_hosts(path, setup.hosts_text(TEMPLATE, A_IP, B_IP, "lan"), force=False)
