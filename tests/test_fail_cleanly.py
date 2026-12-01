@@ -224,7 +224,7 @@ def test_the_pause_doubles_up_to_its_cap_and_never_passes_the_deadline(monkeypat
     request.deadline = time.monotonic() + 0.01
     gateway_module.Gateway._pause(request)
     # deadline minus now can round a hair above 0.01 when Windows' clock does not tick between reads
-    assert slept[-1] <= 0.01 + 1e-9
+    assert slept[-1] <= 0.01 + 1e-6  # covers the float step of any plausible uptime
 
 
 # -------------------------------------------------------------- R6.10: a slow worker
