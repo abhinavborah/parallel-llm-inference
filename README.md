@@ -7,7 +7,32 @@ Pipeline-parallel inference for a small language model, split across two machine
 - Workers that crash are restarted and rebuild their state by replay; late outputs from old worker incarnations are rejected.
 - Output is checked against single-process inference.
 
-Status: early development.
+Status: course submission, December 2026. Design choices and measured results are in `docs/report.md`.
+
+## Quick start
+
+On one laptop (macOS or Windows), with Python 3.12+ and uv installed:
+
+```
+git clone https://github.com/abhinavborah/parallel-llm-inference.git
+cd parallel-llm-inference
+uv sync
+uv run python -m pllm.models smollm2-135m
+uv run python -m pllm.launch smollm2-135m --dashboard
+```
+
+The last command starts the gateway and both stages on this laptop. In a second terminal,
+send a prompt and read the tokens as they stream back:
+
+```
+uv run python -m pllm.client "The capital of France is" --max-tokens 16 --timeout 30
+```
+
+Or open `http://127.0.0.1:50080/`, type a prompt and press Send; the answer streams into the
+page. Ctrl-C in the first terminal stops every process. Tests: `uv run pytest`.
+
+For two laptops, follow "Session checklist" below: one hosts file on both laptops, the
+Windows firewall rules, the network probe, then each laptop's launcher.
 
 ## Requirements
 
