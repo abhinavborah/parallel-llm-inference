@@ -1,6 +1,6 @@
 # Pipeline-parallel LLM inference with fault recovery: final report
 
-Status: draft skeleton, 2026-11-27, at commit df83e19. Every section is drafted from what is already true on `main`. Result cells hold only results posted on closed issues; every other cell says "pending (#N)" with the issue that will produce it. The members rewrite their own sections (author line under each heading) and fill the results from the runs (#62).
+Status: draft. Results from the two-laptop session of 2026-12-01 (`main` 73ddae9) are filled for X1a, X1b, X2, X3, X5, X6 and X7; X4 (#49) and X9 (#64) are pending. Skeleton drafted 2026-11-27 at commit df83e19. Every section is drafted from what is already true on `main`. Result cells hold only results posted on closed issues; every other cell says "pending (#N)" with the issue that will produce it. The members rewrite their own sections (author line under each heading) and fill the results from the runs (#62).
 
 Rules for every number in this report:
 
@@ -288,6 +288,7 @@ Both laptops on the college Wi-Fi; a phone hotspot is the fallback. No Ethernet 
 | Phone hotspot | 2026-11-07 | median 8.67 to 9.26 ms, p95 10.35 to 13.04 ms | `pllm.netcheck probe`, run records on #7 |
 | College Wi-Fi | 2026-11-26 | median 8 to 13 ms, p95 16 to 120 ms | First probes of the day: `pllm.netcheck probe`, three runs each way, both laptops on battery, cause of the spread unknown (BRD K5; no run records named). The amendment on #123 gave the p95 low end as 24 ms; PR #132 corrected it to 16 ms, since 24 ms is the lowest Mac to Windows run and one Windows to Mac run read 16.01 ms. Later probes the same day were higher (p95 up to 179 ms, not yet on a closed issue) |
 | College Wi-Fi, plugged in | Host A side: 2026-11-26; Host B side: pending (#62) | Host A side: run, not yet on a closed issue; Host B side: pending (#62) | required before timed runs by #123 |
+| College Wi-Fi, plugged in, timed session | 2026-12-01 | Host A to Stage 0: median 17.36 ms, p95 69.44 ms | `pllm.netcheck probe`, stated with the X2 results (#58); the X1b, X3, X5 and X6 runs pass `--rtt-ms 17.36` |
 
 Each timed result states the round-trip spread of its session.
 
@@ -305,11 +306,22 @@ Expectation: 100 percent exact token match on each host at every split, batch 1,
 
 Result: on both hosts, 250 of 250 exact token match (50 prompts of 128 tokens x splits 1, 7, 15, 22, 29, 16 new tokens) and a maximum logit difference of 0.0 over the full vocabulary (#17). Host A: commit cb385cd, 6 threads, 2026-11-09. Host B: commit 86b3436, 3 threads, 2026-11-26, other programs not all closed.
 
+Host B rerun for X1b on 2026-12-01: `uv run python -m pllm.x1a smollm2-135m --threads 6 --length 128`, record `20261201T085427584263Z-x1a.json` (commit 73ddae9). 250 of 250 comparisons matched, maximum logit difference 0.0, splits 1, 7, 15, 22, 29. Host A's reference for X1b is `20261109T130459888557Z-x1a.json` (6 threads, length 128, commit cb385cd). Results: #55.
+
 ### 9.2 X1b: agreement across the laptops (Member B)
 
 Expectation: agreement reported against each host's single-process reference; no equality claim.
 
-Result: pending (#55). One request across the laptops (#54) agreed on 16 of 16 tokens with the Host A reference, compared by decoded text since the gateway does not log token ids; this is a first check, not X1b.
+Result: session of 2026-12-01 (college Wi-Fi, `main` 73ddae9, 6 threads per stage, split 15). Command: `uv run python -m pllm.x1b smollm2-135m --metrics runs/20261201T101740232237Z-gateway.metrics.jsonl --reference runs/20261109T130459888557Z-x1a.json runs/20261201T085427584263Z-x1a.json --rtt-ms 17.36`, record `20261201T102442112218Z-x1b.json`. 50 prompts, 800 tokens.
+
+| reference | prompts agreeing | tokens agreeing | max logit difference | failed requests |
+|---|---|---|---|---|
+| Host A | 50 of 50 | 800 of 800 | 6.29e-05 | 0 |
+| Host B | 50 of 50 | 800 of 800 | 3.05e-05 | 0 |
+
+These are cross-host results, so they are agreement, not bit-exact equality. Results: #55.
+
+Before X1b, one request across the laptops (#54) agreed on 16 of 16 tokens with the Host A reference, compared by decoded text since the gateway does not log token ids; that was a first check, not X1b.
 
 ### 9.3 X2: throughput against concurrency (Member A)
 
@@ -317,13 +329,42 @@ Expectation: throughput rises with concurrency up to about 2x the pipeline at co
 
 Plots: `docs/figures/x2_latency_cdf.png` and `docs/figures/x2_utilisation.png` (from `pllm.report`); a throughput against concurrency plot is not yet made by a script.
 
-Result: pending (#58).
+Result: session of 2026-12-01 (college Wi-Fi, `main` 73ddae9, 6 threads per stage, split 15, gateway `--heartbeat-timeout 5`, both laptops plugged in; round trip Host A to Stage 0 median 17.36 ms, p95 69.44 ms). Commands and records:
+
+- Pipeline: `uv run python -m pllm.x2 pipeline smollm2-135m --metrics runs/20261201T090253023041Z-gateway.metrics.jsonl` (concurrency 1, 2, 4, 8, 16; 32 requests per cell; 64 new tokens; length 128; 5 repeats), record `20261201T091913322753Z-x2.json`.
+- Host A single process: `uv run python -m pllm.x2 single smollm2-135m`, record `20261201T100638962293Z-x2.json`.
+- Host B single process: `uv run python -m pllm.x2 single smollm2-135m --concurrency 1 --budget-mib 716.8`, record `20261201T101212661888Z-x2.json`.
+
+| concurrency | pipeline tokens/s (mean, stdev, n) | pipeline TTFT p95 ms, mean of the repeats | single process on Host A, tokens/s (mean, stdev, n) | single process on Host B, tokens/s (mean, stdev, n) |
+|---|---|---|---|---|
+| 1 | 11.6, 1.2, 5 | 1446 | 79.7, 3.3, 5 | 15.0, 0.9, 5 |
+| 2 | 20.0, 3.6, 5 | 1742 | 81.3, 2.2, 5 | not run (#57: concurrency 1 only) |
+| 4 | 25.6, 4.7, 5 | 4118 | 81.1, 1.4, 5 | not run (#57: concurrency 1 only) |
+| 8 | 28.9, 3.3, 5 | 4539 | 81.4, 1.6, 5 | not run (#57: concurrency 1 only) |
+| 16 | 27.6, 6.4, 5 | 31111 | 81.0, 1.4, 5 | not run (#57: concurrency 1 only) |
+
+- Ordering: 0 violations in every run.
+- Pipeline failures: one cell (repeat 3, concurrency 16) lost 14 of 32 requests at 15:22:53 IST with `UNAVAILABLE: stage 0 stream failed: UNAVAILABLE: next hop failed: UNAVAILABLE: ping timeout`. The Stage 0 to Stage 1 stream stalled past the 8 s keepalive, seen from both ends (Host B logged `GOAWAY ... ping_timeout` at 15:22:47 IST). No stage was declared dead and no worker restarted. The concurrency 16 row includes that cell. A rerun of that cell (`--concurrency 16 --repeats 1`, record `20261201T100440468195Z-x2.json`) completed 32 of 32 at 29.3 tokens/s.
+- Two requests at 15:30:43 IST passed the 10 s step deadline at step 0, were resent and completed (attempt 1); they raise that cell's TTFT tail.
+- Host B single process at concurrency 1 (one run, as decided on #57): 13.54, 15.29, 15.87, 14.97 and 15.38 tokens/s over 5 repeats, all requests completed. Peak RSS 985.2 MiB (load peak), 797.4 MiB maximum while serving: above the 716.8 MiB worker budget. The split Stage 0 worker on Host B served at about 417 MiB RSS.
+- The pipeline is slower than one process on Host A at every concurrency (11.6 against 79.7 tokens/s at 1, 28.9 against 81.4 at 8). Each token crosses the Wi-Fi twice, at 17 ms median round trip, against a few milliseconds of compute per token for a 135M model. Throughput rises 2.5 times from concurrency 1 to 8. The whole model does not fit Host B's worker budget; the split does.
+- Upper bound row (batched single process): not measured, since micro-batching (#40) is not built.
+
+Results: #58.
 
 ### 9.4 X3: bytes per hop (Member B)
 
 Expectation: on Stage 0 to Stage 1, payload bytes equal positions x 576 x 4 B exactly, and the mean overhead per message is at most 128 B.
 
-Result: pending (#55).
+Result: session of 2026-12-01 (`main` 73ddae9). Command, once per length on a freshly started system with the gateway stopped first: `uv run python -m pllm.x3 smollm2-135m --length <L> --metrics runs/<gateway>.metrics.jsonl --rtt-ms 17.36`. 5 requests of 128 new tokens per length.
+
+| length | X3 record | Stage 0 to Stage 1 prefill bytes per position | overhead per message, Stage 0 to Stage 1 (prefill, decode) | passed |
+|---|---|---|---|---|
+| 16 | `20261201T102826813789Z-x3.json` | 2307.00 | 48.0 B, 50.1 B | True |
+| 128 | `20261201T103141092586Z-x3.json` | 2304.39 | 50.0 B, 51.0 B | True |
+| 512 | `20261201T103436080900Z-x3.json` | 2304.10 | 50.0 B, 51.0 B | True |
+
+The expected activation payload is 576 x 4 = 2304 B per position, and the overhead bound is 128 B per message. The gateway to Stage 0 prefill message grows with the prompt, since it carries the token ids (59.4 B at 16, 283.2 B at 128, 1037.0 B at 512). Every other hop stays at 26 to 51 B per message. Results: #55.
 
 ### 9.5 X4: latency against injected hop delay (Member A)
 
@@ -337,13 +378,30 @@ Result: pending (#49).
 
 Expectation: after a kill of each stage at token 20 of 64 with 4 requests in flight, every request completes with output equal to the fault-free reference, zero duplicate tokens, and each recovery raises the attempt by one.
 
-Result: pending (#60). Recovery time in four parts: pending (#60).
+Result: session of 2026-12-01 (`main` 73ddae9, gateway `--heartbeat-timeout 5`). Command: `uv run python -m pllm.x5 smollm2-135m --metrics runs/20261201T103624273557Z-gateway.metrics.jsonl --rtt-ms 17.36`, record `20261201T103752714171Z-x5.json`. 4 requests in flight, 64 new tokens, kill at token 20, 5 repeats per stage.
+
+Recovery time in four parts, means of 5 with the range in brackets, in ms:
+
+| stage killed | repeats passed | path | detection | respawn | weight load | replay prefill | total |
+|---|---|---|---|---|---|---|---|
+| 1 (Host A) | 5 of 5 | stream_break | 328 (127 to 495) | 674 (570 to 774) | 80 | 1252 | 5587 (5255 to 5848) |
+| 0 (Host B) | 5 of 5 | stream_break | 323 (60 to 471) | 4059 (3848 to 4497) | 122 | 1204 | 9186 (8936 to 9498) |
+
+Every request finished with the fault-free tokens, with 0 duplicate tokens and 0 divergences. The Stage 0 runs discarded 3 stale-attempt results. Stage 0's respawn is longer because Host B's supervisor takes about 3.9 s to start a new worker. Results: #60.
 
 ### 9.7 X6: stale outputs after a suspend (Member A)
 
 Expectation: every late output of the resumed old process is rejected, and the client sees zero duplicate tokens. Run on Stage 1 only, as decided by Member A on #60 (2026-11-27): on Stage 0 it holds two Stage 0 workers on Host B, about 1.4 GiB. Unconfirmed until Member B agrees.
 
-Result: pending (#60).
+Result: session of 2026-12-01 (`main` 73ddae9, gateway `--heartbeat-timeout 5`), Stage 1 only. Command: `uv run python -m pllm.x6 smollm2-135m --stages 1 --extra-attempts 10 --metrics runs/20261201T103624273557Z-gateway.metrics.jsonl --rtt-ms 17.36`, with `pllm.standby --stage 1 --threads 6` on Host A. Record `20261201T104558618974Z-x6.json`.
+
+- 4 of 5 repeats passed, after 15 attempts: 10 attempts were replaced, and repeat 4 still failed when the extra attempts ran out. Every failed attempt has the same failure: no late output of the resumed stage reached the gateway, so its rejection was not shown. Stage 1 was suspended with no step in hand, so it had nothing late to send. Recovery was correct in all 15 attempts.
+- In each passing repeat the resumed old Stage 1 sent 1 late output, and the gateway discarded it as `stale_attempt`; the client got each step once.
+- Detection by `heartbeat_timeout`: 5034 ms mean (the 5 s timeout); held 6.74 s mean; total recovery 10851 ms mean.
+- A first X6 run without extra attempts (record `20261201T104209675808Z-x6.json`) failed 5 of 5 for the same reason.
+- Criterion 3 is shown on Stage 1 (4 repeats) and not measured on Stage 0, for the memory reason above.
+
+Results: #60.
 
 ### 9.8 X7: overload with bounds on and off (Member A)
 
@@ -351,7 +409,25 @@ Expectation: with bounds on, queue depth stays capped and end-to-end p99 is boun
 
 Plot: `docs/figures/x7_queue_depth.png` (from `pllm.x7 report`).
 
-Result: pending (#59).
+Result: session of 2026-12-01 (`main` 73ddae9, gateway `--heartbeat-timeout 5`), with the load and settings decided on #59: 120 requests, 32 new tokens, prompt length 128, seed 7, client timeout 120 s. Each setting ran on a freshly started system.
+
+- Capacity: `uv run python -m pllm.x7 capacity smollm2-135m --metrics runs/20261201T105406268747Z-gateway.metrics.jsonl` gave 0.807 requests/s (queue 8, credits 8, 28 requests); the rate chosen was 1.61 requests/s (2 times capacity).
+- Each setting: `uv run python -m pllm.x7 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --rate 1.61`, with the launcher flags `--admission-queue 8 --credits 8`; `--admission-queue off --credits 8 --no-kv-admission`; and `--admission-queue 8 --credits 1`, `2` and `4`. The bound-off setting ran with `--no-kv-admission`.
+- Report: `uv run python -m pllm.x7 report runs/20261201T105618036562Z-x7.jsonl runs/20261201T105934069212Z-x7.jsonl runs/20261201T110343675409Z-x7.jsonl runs/20261201T110648404678Z-x7.jsonl runs/20261201T110957895685Z-x7.jsonl --out runs/x7-report`.
+
+Latencies are of completed requests only, on the gateway's clock.
+
+| admission queue | credits | offered req/s | completed req/s | completed | rejected | e2e p50 ms | e2e p99 ms | past client timeout | TTFT p99 ms | queue peak | in flight peak | Stage 0 peak MiB | passed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 8 | 1 | 1.78 | 0.40 | 37 | 83 | 33989.85 | 62783.62 | 0 | 31038.45 | 8 | 1 | 518.54 | yes |
+| 8 | 2 | 1.78 | 0.64 | 52 | 68 | 23988.51 | 40498.60 | 0 | 20788.90 | 8 | 2 | 518.52 | yes |
+| 8 | 4 | 1.78 | 0.70 | 59 | 61 | 20616.59 | 35677.14 | 0 | 17620.09 | 8 | 4 | 518.20 | yes |
+| 8 | 8 | 1.78 | 0.81 | 64 | 56 | 22105.57 | 32126.76 | 0 | 16004.85 | 8 | 8 | 518.84 | yes |
+| off | 8 | 1.78 | 0.90 | 120 | 0 | 47043.18 | 71115.61 | 0 | 62033.61 | 58 | 8 | 518.58 | yes |
+
+Deadline and other failures were 0 in every row, and every row was within the Host B budget. With the bound on, the queue never passed 8 and the steps in flight never passed the credits. Requests beyond that were refused at once with RESOURCE_EXHAUSTED instead of waiting. At credits 8 the completed requests had about half the bound-off p99 (32.1 s against 71.1 s, with 56 of 120 refused). With the bound off every request was accepted, the queue grew to 58, and the latency grew with it. Fewer credits lower throughput (0.40 req/s at 1 credit, 0.81 at 8). Stage 0's worker stayed at about 518 MiB against the 716.8 MiB budget in every setting.
+
+One run per setting, not 5 repeats: each setting needs both laptops restarted, so 5 repeats would take about 2.5 hours on the day of submission (recorded on #62). Results: #59.
 
 ### 9.9 X8: micro-batching (Member B)
 
@@ -372,19 +448,19 @@ Author: joint. Test paths are under `tests/`; every test named here carries the 
 | Spec R1 | Small model, two worker processes | R1.11, R1.13, R2.1, R3.1, R8.1 | `test_worker.py::test_a_worker_holds_and_caches_only_its_layers`, `test_split.py::test_each_stage_reads_and_holds_only_its_parts` | #54: one request across both laptops |
 | Spec R2 | CPUs or GPUs | R2.10, R3.15, R8.1, R8.2 | CI on macOS, Windows and Linux; `test_launch.py` | X1a on macOS arm64 and Windows x86-64 CPUs (#17) |
 | Spec R3 | Split layers between workers | R2.5, R2.9, R3.1, R4.2, R8.6 | `test_split.py::test_every_split_point_equals_the_single_process_model` | X1a at splits 1, 7, 15, 22, 29 (#17); capacity-aware split pending (#64) |
-| Spec R4 | Transfer activations over RPC | R1.4, R3.4 | `test_chain.py::test_the_bytes_are_raw_little_endian_fp32_with_dtype_and_shape`, `test_protocol.py::test_services_match_the_agreed_rpcs` | X3 pending (#55) |
-| Spec R5 | Per-request ordering | R3.7, R3.16, R4.2, R4.5 | `test_ordering.py::test_random_interleavings_through_both_stages_leave_no_violation_uncounted`, `test_concurrency.py::test_requests_interleave_and_each_stays_strictly_sequential` | X2 ordering count pending (#58) |
-| Spec R6 | KV-cache state | R2.7, R3.5, R3.6, R3.8, R3.9, R4.6 | `test_kvstore.py`, `test_kv_replay.py::test_truncate_at_a_message_boundary_then_append_equals_a_fresh_run`, `test_concurrency.py::test_eight_requests_together_each_produce_what_they_produce_alone`, `test_heartbeat.py::test_frees_travel_on_the_heartbeat_and_empty_both_caches` | X5 pending (#60) |
-| Spec R7 | Bounded request queues | R5.1, R5.2, R5.3, R7.14 | `test_backpressure.py::test_under_overload_the_excess_is_refused_at_once_and_every_bound_holds`, `test_kv_admission.py` | X7 pending (#59) |
+| Spec R4 | Transfer activations over RPC | R1.4, R3.4 | `test_chain.py::test_the_bytes_are_raw_little_endian_fp32_with_dtype_and_shape`, `test_protocol.py::test_services_match_the_agreed_rpcs` | X3: Stage 0 to Stage 1 prefill 2304.10 to 2307.00 B per position against 2304 expected, overhead at most 51.0 B per message, lengths 16, 128 and 512, 5 requests each (#55) |
+| Spec R5 | Per-request ordering | R3.7, R3.16, R4.2, R4.5 | `test_ordering.py::test_random_interleavings_through_both_stages_leave_no_violation_uncounted`, `test_concurrency.py::test_requests_interleave_and_each_stays_strictly_sequential` | X2: 0 ordering violations in every run (5 concurrencies x 5 repeats x 32 requests, plus one rerun cell) (#58) |
+| Spec R6 | KV-cache state | R2.7, R3.5, R3.6, R3.8, R3.9, R4.6 | `test_kvstore.py`, `test_kv_replay.py::test_truncate_at_a_message_boundary_then_append_equals_a_fresh_run`, `test_concurrency.py::test_eight_requests_together_each_produce_what_they_produce_alone`, `test_heartbeat.py::test_frees_travel_on_the_heartbeat_and_empty_both_caches` | X5: after a kill of each stage, 5 of 5 repeats per stage with 4 requests in flight finished with the fault-free tokens (#60) |
+| Spec R7 | Bounded request queues | R5.1, R5.2, R5.3, R7.14 | `test_backpressure.py::test_under_overload_the_excess_is_refused_at_once_and_every_bound_holds`, `test_kv_admission.py` | X7, one run per setting, 120 requests: with the bound on the queue peak was 8 and steps in flight never passed the credits; at credits 8 end-to-end p99 32126.76 ms against 71115.61 ms with the bound off (#59) |
 | Spec R8 | Timeouts | R3.10, R5.4, R5.5, R5.6, R6.3, R6.9 | `test_deadlines.py::test_with_a_suspended_worker_every_request_ends_by_its_deadline`, `test_detection.py::test_a_suspended_stage_is_detected_by_its_heartbeat_timeout`, `test_fail_cleanly.py::test_a_worker_slower_than_the_step_timeout_fails_requests_at_their_deadline_within_bounds` | fault suite on both laptops (#46) |
 | Spec R9 | Optional micro-batching | R5.7, R5.8, R5.9, R7.15 | none | optional clause, not built, #40 open |
-| Spec R10 | Restart the affected worker | R3.3, R3.10, R3.13, R4.4, R6.2, R6.3, R6.4, R7.12 | `test_supervisor.py::test_a_worker_killed_by_the_fault_injector_is_respawned`, `test_detection.py::test_a_dead_epoch_waits_for_a_new_registration_and_a_route_update`, `test_control.py::test_a_stage_that_registers_again_gets_a_higher_epoch` | fault suite (#46); X5 pending (#60) |
-| Spec R11 | Replay the prompt to rebuild state | R6.5, R6.6, R6.7, R6.18, R7.12 | `test_replay.py::test_the_replay_resends_the_original_messages_with_the_replay_flag`, `test_replay.py::test_a_killed_stage_process_is_replaced_and_the_request_finishes_unchanged`, `test_replay_cross.py` | fault suite (#46); X5 pending (#60) |
-| Spec R12 | Discard stale outputs by request and step ids | R3.11, R3.12, R4.7, R4.8, R6.4, R6.8, R7.13 | `test_fencing.py`, `test_results.py::test_each_kind_of_mismatch_is_dropped_and_counted_by_its_reason`, `test_cross_result_filter.py`, `test_stale_after_suspend.py::test_a_resumed_old_stage_has_every_late_output_rejected` | fault suite (#46); X6 pending (#60) |
-| Spec R13 | Compare with single-process inference | R1.14, R2.3, R2.4, R2.9, R7.8 | `test_model_weights.py::test_twenty_prompts`, `test_split.py::test_generation_through_the_split_equals_the_single_process_run`, `test_gateway.py::test_generate_gives_the_single_process_result_in_order` | X1a on both hosts (#17); X1b pending (#55) |
-| Spec R14 | Report token latency | R7.4, R7.11 | `test_report.py::test_ttft_tpot_and_end_to_end_are_measured_from_arrival_at_the_gateway` | X2 pending (#58); X4 pending (#49) |
-| Spec R15 | Report throughput | R7.5, R7.9 | `test_report.py::test_only_completed_requests_give_latencies_and_throughput` | X2 pending (#58) |
-| Spec R16 | Report transferred bytes | R7.2, R7.10 | `test_metrics.py::test_sizes_are_the_serialized_sizes`, `test_x3.py::test_activation_bytes_are_hidden_size_x_4_per_position_within_the_overhead` | X3 pending (#55) |
+| Spec R10 | Restart the affected worker | R3.3, R3.10, R3.13, R4.4, R6.2, R6.3, R6.4, R7.12 | `test_supervisor.py::test_a_worker_killed_by_the_fault_injector_is_respawned`, `test_detection.py::test_a_dead_epoch_waits_for_a_new_registration_and_a_route_update`, `test_control.py::test_a_stage_that_registers_again_gets_a_higher_epoch` | fault suite (#46); X5: each stage killed and respawned, 5 of 5 repeats per stage passed (#60) |
+| Spec R11 | Replay the prompt to rebuild state | R6.5, R6.6, R6.7, R6.18, R7.12 | `test_replay.py::test_the_replay_resends_the_original_messages_with_the_replay_flag`, `test_replay.py::test_a_killed_stage_process_is_replaced_and_the_request_finishes_unchanged`, `test_replay_cross.py` | fault suite (#46); X5: replay gave the fault-free tokens with 0 duplicate tokens, 5 repeats per stage, 4 requests in flight (#60) |
+| Spec R12 | Discard stale outputs by request and step ids | R3.11, R3.12, R4.7, R4.8, R6.4, R6.8, R7.13 | `test_fencing.py`, `test_results.py::test_each_kind_of_mismatch_is_dropped_and_counted_by_its_reason`, `test_cross_result_filter.py`, `test_stale_after_suspend.py::test_a_resumed_old_stage_has_every_late_output_rejected` | fault suite (#46); X6 on Stage 1 only: 4 of 5 repeats passed after 15 attempts, each passing repeat had its 1 late output discarded as `stale_attempt` (#60) |
+| Spec R13 | Compare with single-process inference | R1.14, R2.3, R2.4, R2.9, R7.8 | `test_model_weights.py::test_twenty_prompts`, `test_split.py::test_generation_through_the_split_equals_the_single_process_run`, `test_gateway.py::test_generate_gives_the_single_process_result_in_order` | X1a on both hosts (#17, #55); X1b: 50 of 50 prompts and 800 of 800 tokens agree with each host's reference, max logit difference 6.29e-05 (Host A) and 3.05e-05 (Host B) (#55) |
+| Spec R14 | Report token latency | R7.4, R7.11 | `test_report.py::test_ttft_tpot_and_end_to_end_are_measured_from_arrival_at_the_gateway` | X2: pipeline TTFT p95, mean of 5 repeats, 1446 ms at concurrency 1 to 31111 ms at 16 (#58); X4 pending (#49) |
+| Spec R15 | Report throughput | R7.5, R7.9 | `test_report.py::test_only_completed_requests_give_latencies_and_throughput` | X2: pipeline 11.6 tokens/s at concurrency 1 and 28.9 at 8 against 79.7 to 81.4 for one process on Host A, 5 repeats per cell (#58) |
+| Spec R16 | Report transferred bytes | R7.2, R7.10 | `test_metrics.py::test_sizes_are_the_serialized_sizes`, `test_x3.py::test_activation_bytes_are_hidden_size_x_4_per_position_within_the_overhead` | X3: 2304.10 to 2307.00 B per position on Stage 0 to Stage 1 prefill, all three lengths passed (#55) |
 
 Spec R9 has no test or run. It is an optional clause, not built (#40 open); if it is cut, R7.19 also cuts the X2 upper bound.
 
@@ -395,19 +471,19 @@ Author: joint. Each result comes from the script and command named beside it.
 | Claim | Requirement | Test or script | Command | Result |
 |---|---|---|---|---|
 | Own forward pass equals the reference library | R2.3 | `tests/test_model_weights.py` | `uv run pytest tests/test_model_weights.py` | Maximum logit difference 0 and equal greedy tokens on 20 prompts, on macOS and Windows (#13) |
-| X1a: the split equals the single process on each host | R2.9, R7.8 | `pllm.x1a` | `uv run python -m pllm.x1a smollm2-135m --threads <n> --length 128` | 250 of 250 exact token match, maximum logit difference 0.0, on each host: Host A commit cb385cd, 6 threads; Host B commit 86b3436, 3 threads (#17) |
+| X1a: the split equals the single process on each host | R2.9, R7.8 | `pllm.x1a` | `uv run python -m pllm.x1a smollm2-135m --threads <n> --length 128` | 250 of 250 exact token match, maximum logit difference 0.0, on each host: Host A commit cb385cd, 6 threads; Host B commit 86b3436, 3 threads (#17); Host B rerun at commit 73ddae9, 6 threads, 250 of 250, record `20261201T085427584263Z-x1a.json` (#55) |
 | One request completes across both laptops | R8.1 | `pllm.launch`, `pllm.client` | `uv run python -m pllm.client "The capital of France is" --max-tokens 16 --timeout 30` | Ended at `max_tokens` after 16 tokens on the college Wi-Fi, 2026-11-26; 16 of 16 tokens agree with the Host A reference by decoded text (#54) |
-| X1b: agreement across the laptops | R7.8 | `pllm.x1b` | `uv run python -m pllm.x1b smollm2-135m --metrics runs/<gateway>.metrics.jsonl --reference runs/<host A>-x1a.json runs/<host B>-x1a.json --rtt-ms <ms>` | pending (#55) |
-| X2: throughput, TTFT, TPOT against concurrency | R7.9 | `pllm.x2`, `pllm.report` | `uv run python -m pllm.x2 pipeline smollm2-135m --metrics runs/<gateway>.metrics.jsonl` and `uv run python -m pllm.x2 single smollm2-135m` | pending (#58) |
-| X3: bytes per hop | R7.10 | `pllm.x3` | `uv run python -m pllm.x3 smollm2-135m --length <16, 128 or 512> --metrics runs/<gateway>.metrics.jsonl` | pending (#55) |
+| X1b: agreement across the laptops | R7.8 | `pllm.x1b` | `uv run python -m pllm.x1b smollm2-135m --metrics runs/<gateway>.metrics.jsonl --reference runs/<host A>-x1a.json runs/<host B>-x1a.json --rtt-ms <ms>` | Record `20261201T102442112218Z-x1b.json`: 50 of 50 prompts and 800 of 800 tokens agree with each host's reference, max logit difference 6.29e-05 (Host A) and 3.05e-05 (Host B), 0 failed; agreement, not equality (#55) |
+| X2: throughput, TTFT, TPOT against concurrency | R7.9 | `pllm.x2`, `pllm.report` | `uv run python -m pllm.x2 pipeline smollm2-135m --metrics runs/<gateway>.metrics.jsonl` and `uv run python -m pllm.x2 single smollm2-135m` | Record `20261201T091913322753Z-x2.json`: pipeline 11.6 tokens/s at concurrency 1, 28.9 at 8, 27.6 at 16, against 79.7 to 81.4 for one process on Host A; 5 repeats of 32 requests per cell; 0 ordering violations. One concurrency 16 cell lost 14 of 32 requests at 15:22:53 IST (Stage 0 to Stage 1 stream stalled past the 8 s keepalive); its rerun completed 32 of 32 (#58) |
+| X3: bytes per hop | R7.10 | `pllm.x3` | `uv run python -m pllm.x3 smollm2-135m --length <16, 128 or 512> --metrics runs/<gateway>.metrics.jsonl` | Stage 0 to Stage 1 prefill 2307.00, 2304.39 and 2304.10 B per position at lengths 16, 128 and 512 against 2304 expected; overhead at most 51.0 B per message against the 128 B bound; 5 requests per length, all passed (#55) |
 | X4: latency against injected delay | R7.7, R7.11 | `pllm.x4` | `uv run python -m pllm.x4 smollm2-135m --metrics runs/<gateway>.metrics.jsonl` (gateway started with `--hop-delay-control`) | pending (#49) |
-| X5: crash recovery of each stage | R7.12 | `pllm.x5` | `uv run python -m pllm.x5 smollm2-135m --metrics runs/<gateway>.metrics.jsonl --rtt-ms <ms>` | pending (#60) |
-| X6: stale outputs after a suspend | R7.13, R6.8 | `pllm.x6`, `pllm.standby` | `uv run python -m pllm.x6 smollm2-135m --stages 1 --metrics runs/<gateway>.metrics.jsonl --rtt-ms <ms>` | pending (#60) |
-| X7: overload with bounds on and off | R7.14 | `pllm.x7` | `uv run python -m pllm.x7 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --rate <requests per second>` | pending (#59) |
+| X5: crash recovery of each stage | R7.12 | `pllm.x5` | `uv run python -m pllm.x5 smollm2-135m --metrics runs/<gateway>.metrics.jsonl --rtt-ms <ms>` | Record `20261201T103752714171Z-x5.json`: 5 of 5 repeats passed for each stage, 4 requests in flight, every request with the fault-free tokens, 0 duplicate tokens (#60) |
+| X6: stale outputs after a suspend | R7.13, R6.8 | `pllm.x6`, `pllm.standby` | `uv run python -m pllm.x6 smollm2-135m --stages 1 --metrics runs/<gateway>.metrics.jsonl --rtt-ms <ms>` | Run with `--extra-attempts 10`, record `20261201T104558618974Z-x6.json`: Stage 1 only, 4 of 5 repeats passed after 15 attempts (10 replaced, repeat 4 failed when the extra attempts ran out); each passing repeat had 1 late output discarded as `stale_attempt`. The first run without extra attempts, `20261201T104209675808Z-x6.json`, failed 5 of 5 for the same reason (#60) |
+| X7: overload with bounds on and off | R7.14 | `pllm.x7` | `uv run python -m pllm.x7 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --rate <requests per second>` | One run per setting, 120 requests at 1.61 requests/s: at credits 8, end-to-end p99 32126.76 ms with the bound on (56 of 120 refused, queue peak 8) against 71115.61 ms with the bound off (`--no-kv-admission`, 0 refused, queue peak 58); 0 past the 120 s client timeout (#59) |
 | X8: micro-batching | R7.15 | none | none | optional, not built (#40) |
 | X9: capacity-aware split | R7.16, R8.6, R8.7 | `pllm.x9`, `pllm.capacity` | `uv run python -m pllm.x9 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --budget-mib 716.8 --rtt-ms <ms>` (after `probe` and `choose`, "X9" in `docs/experiments.md`) | pending (#64) |
 | Fault suite: every failure-handling claim has a test that injects the fault | R6.13 | tests marked `fault` | `uv run pytest -m fault -rs` | Host B: 129 passed, 1 skipped (needs 1.5 GiB of free memory), 0 failed, commit 86b3436. Host A: 102 passed, 0 skipped, commit not stated; PR #135 says this run came before the cross-tests were marked, and on #46 Member B noted it may be from an earlier commit. The two laptops ran different test sets; a Host A run at 86b3436 would give one set (#46) |
-| Recovery time in four parts (detection, respawn, weight load, replay prefill) | R6.12 | `recovery` lines in the metrics file, `pllm.report` | from the X5 runs | pending (#60) |
+| Recovery time in four parts (detection, respawn, weight load, replay prefill) | R6.12 | `recovery` lines in the metrics file, `pllm.report` | from the X5 runs | Record `20261201T103752714171Z-x5.json`, means of 5 in ms: Stage 1 detection 328, respawn 674, weight load 80, replay prefill 1252, total 5587; Stage 0 detection 323, respawn 4059, weight load 122, replay prefill 1204, total 9186 (#60) |
 
 Fault suite claims and their tests:
 
