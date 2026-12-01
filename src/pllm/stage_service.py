@@ -1,7 +1,10 @@
 """The network service that hosts a stage worker (R3.4).
 
 Each stage serves Stage.Steps: an ordered stream of StepRequest messages from the
-previous hop, handled one at a time in arrival order within a stream. A stream that fails
+previous hop, handled one at a time in arrival order within a stream, unless the stream
+carries a micro-batch setting (pllm.batching): then up to B decode steps of different
+requests that wait together run in one model call, and their outputs go on in arrival
+order. Each message of a batch still passes every check below on its own. A stream that fails
 at the next hop is ended with UNAVAILABLE even while the previous hop holds it open.
 
 - Stage 0 receives token ids, runs its layers and forwards the hidden states to stage 1
@@ -108,7 +111,7 @@ from concurrent import futures
 import grpc
 import torch
 
-from pllm import metrics, wire
+from pllm import batching, metrics, wire
 from pllm.faults import DROP, HopDelay, sleep_until
 from pllm.kvstore import Gap, KVStore, Stale
 from pllm.ordering import StepOrder
@@ -294,6 +297,7 @@ class StageServicer(protocol_pb2_grpc.StageServicer):
         # Per stream, so a reopened stream cannot report the same message twice. Only the
         # first stage counts: its outbound hop is the one the gateway cannot see.
         counters = None if self.last else metrics.Counters()
+        max_batch, window_ms = batching.from_metadata(context.invocation_metadata())
         with self._route_lock:  # the route this stream keeps for its life
             channel, next_epoch = self.channel, self.next_epoch
             self._inboxes.add(inbox)
@@ -301,7 +305,9 @@ class StageServicer(protocol_pb2_grpc.StageServicer):
             if self.last:
                 call = protocol_pb2_grpc.ResultsStub(channel).Push.future(_drain(outbox))
             else:
-                call = protocol_pb2_grpc.StageStub(channel).Steps.future(_drain(outbox))
+                call = protocol_pb2_grpc.StageStub(channel).Steps.future(
+                    _drain(outbox), metadata=batching.to_metadata(max_batch, window_ms)
+                )
         except ValueError:  # the channel was closed by a route update a moment ago
             with self._route_lock:
                 self._inboxes.discard(inbox)
@@ -338,39 +344,54 @@ class StageServicer(protocol_pb2_grpc.StageServicer):
             return stuck() or not context.is_active()
 
         threading.Thread(target=pump, daemon=True).start()
-        try:
-            while not call.done():
-                if self.channel is not channel:  # a route update replaced this stream's
-                    moved = True  # route; its target epoch is stale from now on
-                    break
-                try:
-                    request = inbox.get(timeout=POLL_SECONDS)
-                except queue.Empty:
-                    continue
-                if request is _DONE:
-                    break
-                request, deadline, hold, entered, release = request
-                if release is not None:
+
+        def run(group: list) -> None:
+            """Check each message of a group from collect(), then handle those left."""
+            ready = []
+            for request, deadline, hold, entered, release in group:
+                if release is not None:  # only ever alone: a held message is not batchable
                     if not sleep_until(release, gone, POLL_SECONDS):
-                        continue  # the stream is ending; the loop's checks say how
+                        return  # the stream is ending; the loop's checks say how
                     hold.held(request, entered, time.monotonic())
                 self.order.check(request.rid, request.attempt, request.step)
                 if deadline is not None and time.monotonic() >= deadline:
                     self._expire(request)
                     continue
-                me, out = threading.get_ident(), None
+                ready.append((request, deadline))
+            if not ready:
+                return
+            me, outs = threading.get_ident(), []
+            with self._busy_lock:
+                self._working[me] = time.perf_counter_ns()
+            try:
+                outs = self._handle_batch(ready, context, next_epoch)
+            finally:
                 with self._busy_lock:
-                    self._working[me] = time.perf_counter_ns()
-                try:
-                    out = self._handle(request, context, next_epoch, deadline)
-                finally:
-                    with self._busy_lock:
-                        self._busy_ns += time.perf_counter_ns() - self._working.pop(me)
-                        self._steps += out is not None
+                    self._busy_ns += time.perf_counter_ns() - self._working.pop(me)
+                    self._steps += sum(out is not None for out in outs)
+            for out in outs:
                 if out is not None:  # None: refused with a Nack, nothing to pass on
                     if counters is not None:
                         counters.count(out)
                     _offer(outbox, out, stuck)
+
+        pending = None  # a message collect() handed back, to run before the inbox's next
+        try:
+            while not call.done():
+                if self.channel is not channel:  # a route update replaced this stream's
+                    moved = True  # route; its target epoch is stale from now on
+                    break
+                if pending is not None:
+                    request, pending = pending, None
+                else:
+                    try:
+                        request = inbox.get(timeout=POLL_SECONDS)
+                    except queue.Empty:
+                        continue
+                if request is _DONE:
+                    break
+                group, pending = batching.collect(request, inbox, max_batch, window_ms)
+                run(group)
         finally:
             ended.set()
             if not _offer(outbox, _DONE, stuck):
@@ -435,6 +456,49 @@ class StageServicer(protocol_pb2_grpc.StageServicer):
         next_epoch: int,
         deadline: float | None = None,
     ):
+        admitted = self._admit(request, context)
+        if admitted is None:
+            return None
+        inputs, cache = admitted
+        try:
+            out = self.worker.step(inputs, request.start_pos, cache)
+        except (ValueError, IndexError) as err:
+            self.store.free_cache(request.rid, cache)  # the cache may be half written
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(err))
+        except Exception as err:
+            self.store.free_cache(request.rid, cache)
+            log.exception("step %d of %r failed", request.step, request.rid)
+            context.abort(grpc.StatusCode.INTERNAL, f"stage failed: {type(err).__name__}")
+        return self._output(request, out, next_epoch, deadline)
+
+    def _handle_batch(self, items: list, context, next_epoch: int) -> list:
+        """Handle decode steps of different requests in one model call (pllm.batching).
+        Each is fenced and checked against its cache as in _handle; the ones admitted share
+        the call. The outputs, None for a refused one, are in the order of items."""
+        if len(items) == 1:
+            return [self._handle(items[0][0], context, next_epoch, items[0][1])]
+        admitted = [self._admit(request, context) for request, _ in items]
+        run = [(i, *one) for i, one in enumerate(admitted) if one is not None]
+        outs: list = [None] * len(items)
+        if not run:
+            return outs
+        caches = [cache for _, _, cache in run]
+        try:
+            rows = self.worker.step_batch(
+                [inputs for _, inputs, _ in run], [items[i][0].start_pos for i, _, _ in run], caches
+            )
+        except Exception as err:
+            for i, _, cache in run:  # every cache in the call may be half written
+                self.store.free_cache(items[i][0].rid, cache)
+            log.exception("a batch of %d steps failed", len(run))
+            context.abort(grpc.StatusCode.INTERNAL, f"stage failed: {type(err).__name__}")
+        for row, (i, _, _) in enumerate(run):
+            request, deadline = items[i]
+            outs[i] = self._output(request, rows[row : row + 1], next_epoch, deadline)
+        return outs
+
+    def _admit(self, request: protocol_pb2.StepRequest, context):
+        """The inputs and cache for a step, or None if it is refused with a Nack."""
         reason = self._fenced(request)
         if reason is not None:
             log.warning(
@@ -456,24 +520,18 @@ class StageServicer(protocol_pb2_grpc.StageServicer):
                 f"length {request.length} but the payload carries {len(inputs)} positions",
             )
         try:
-            cache = self.store.acquire(request.rid, request.start_pos, request.attempt)
+            return inputs, self.store.acquire(request.rid, request.start_pos, request.attempt)
         except Stale as stale:
             log.warning("STALE_ATTEMPT: %s", stale)
             self._nack(request, "STALE_ATTEMPT")
-            return None
         except Gap as gap:
             log.warning("GAP: %s", gap)
             self._nack(request, "GAP")
-            return None
-        try:
-            out = self.worker.step(inputs, request.start_pos, cache)
-        except (ValueError, IndexError) as err:
-            self.store.free_cache(request.rid, cache)  # the cache may be half written
-            context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(err))
-        except Exception as err:
-            self.store.free_cache(request.rid, cache)
-            log.exception("step %d of %r failed", request.step, request.rid)
-            context.abort(grpc.StatusCode.INTERNAL, f"stage failed: {type(err).__name__}")
+        return None
+
+    def _output(self, request, out: torch.Tensor, next_epoch: int, deadline: float | None):
+        """The message a computed step passes on: a result from the last stage, else the
+        hidden states for the next one."""
         if self.last:
             top, best = out[-1].max(dim=-1)  # same greedy choice as the reference runner
             chosen, logit = int(best.item()), float(top.item())

@@ -365,6 +365,40 @@ logits equal the single-process reference (tested with small random models).
 - Text is decoded per token, holding back a token that ends inside a character until the
   next one completes it (up to four tokens), so a `Token` can carry empty text.
 
+## Decode micro-batching
+
+Off by default (R5.7, R5.8, issue #40). The gateway's `--max-batch B` and
+`--batch-window-ms W` (passed through `pllm.launch`) travel as gRPC metadata `pllm-batch` on
+the Steps stream to Stage 0, which copies it onto its stream to Stage 1; the schema does not
+change and a stream without it runs as before. A stage that has taken a decode step (one
+position, not a replay, no hop delay hold) keeps taking decode steps of other requests from
+its inbox until it holds B or W ms have passed (W = 0: only what is already waiting), then
+runs them in one call (`LayerStack.run_layers_batch`): the linear layers on the whole batch,
+attention over keys and values padded to the longest request with a mask past each request's
+own position. Each request keeps its own KV cache. A prompt, a replay prefill or a replay step
+ends the batch and runs alone at batch 1, then batching resumes, so replay and the fault runs
+(X5, X6) stay at batch 1. Every message of a batch passes the order, deadline, fencing and
+cache checks on its own.
+
+A batched call may sum in another order than batch 1, so batched output is reported as
+agreement with batch 1 (same tokens, close logits), never as exact equality.
+
+For X8 the gateway runs with `--batch-control` and reads `B W` from `runs/batch` at run
+time; on a change it ends its Stage 0 stream, so the next step opens one with the new
+setting, and acks in `runs/batch.gateway`. Host B starts once. `pllm.x8` sweeps B in 1, 2,
+4, 8 and W in 0, 2, 5 ms over 16 concurrent requests, and `--single-process` gives the X2
+upper bound on Host A.
+
+Host B memory: no change at B = 1. A batch adds, per layer and only during the call, the
+padded keys and values, about 2 x B x heads x positions x head_dim x 4 bytes: for SmolLM2 at
+B = 8 and 160 positions about 6 MiB (estimate), inside the 0.7 GiB budget.
+
+```
+uv run python -m pllm.launch smollm2-135m --roles gateway stage1 --batch-control
+uv run python -m pllm.x8 smollm2-135m --metrics runs/<gateway>.metrics.jsonl
+uv run python -m pllm.x8 smollm2-135m --single-process --threads 6
+```
+
 ## Metrics
 
 The gateway always writes one JSON-lines file per run, to `runs/<utc>-gateway.metrics.jsonl`,

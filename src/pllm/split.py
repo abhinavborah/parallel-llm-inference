@@ -186,6 +186,21 @@ class Stage(LayerStack):
             return F.linear(rms_norm(x, self.norm, self.config), self.lm_head)
         return x
 
+    @torch.inference_mode()
+    def forward_batch(
+        self, inputs: list[torch.Tensor], positions: list[int], caches: list[KVCache]
+    ) -> torch.Tensor:
+        """One decode position per request, each input as forward takes it with one row, in
+        one call (R5.7); row r of the result is request r's output."""
+        if any(len(one) != 1 for one in inputs):
+            raise ValueError("a batched step carries one position per request")
+        x = torch.cat(inputs)
+        x = self.embed[x] if self.first else x
+        x = self.run_layers_batch(x, positions, caches)
+        if self.last:
+            return F.linear(rms_norm(x, self.norm, self.config), self.lm_head)
+        return x
+
 
 class InProcessSplit:
     """Stage 0 then stage 1 in one process, with the interface of Model."""
