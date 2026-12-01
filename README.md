@@ -33,6 +33,8 @@ page. Ctrl-C in the first terminal stops every process. Tests: `uv run pytest`.
 
 For two laptops, follow "Session checklist" in [docs/running.md](docs/running.md): one hosts file on both laptops, the
 Windows firewall rules, the network probe, then each laptop's launcher.
+`uv run python -m pllm.setup --role a` (or `--role b`) does the per-laptop part: see "Quick
+setup" in the same file.
 
 ## Requirements
 
