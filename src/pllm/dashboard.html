@@ -199,6 +199,10 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); border-color: va
 .req { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line-strong);
   border-radius: 10px; padding: 12px 14px 12px; min-width: 0; }
 .req[data-state="running"] { border-left-color: var(--accent); }
+/* streaming first, then those waiting for a first token, then the ended ones */
+.req[data-state="waiting"] { order: 1; }
+.req[data-state="waiting"] .stream { min-height: 0; margin: 0; }
+.req[data-state="done"], .req[data-state="failed"] { order: 2; }
 .req[data-state="done"] { border-left-color: var(--ok); }
 .req[data-state="failed"] { border-left-color: var(--bad); }
 .req[data-paused="true"] { border-left-color: var(--warn); background: var(--warn-bg); }
@@ -219,6 +223,28 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); border-color: va
   font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .req .foot[data-tone="ok"] { color: var(--ok); font-weight: 600; }
 .req .foot[data-tone="bad"] { color: var(--bad); font-weight: 600; }
+.bursts { display: grid; gap: 10px; margin-bottom: 12px; }
+.bursts > div:empty { display: none; }
+#burst { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 12px 16px 14px; }
+#burst h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+#burst .headline { margin: 2px 0 10px; font-size: 20px; font-weight: 650; letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums; }
+.tally { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.tally div { display: flex; align-items: baseline; gap: 6px; font-size: 14px; color: var(--muted); }
+.tally b { font-size: 22px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tally [data-tone="accent"] b { color: var(--accent); }
+.tally [data-tone="ok"] b { color: var(--ok); }
+.tally [data-tone="bad"] b { color: var(--bad); }
+#refused { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 16px 12px; }
+#refused p { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+#refused p b { color: var(--bad); }
+.ids { display: flex; flex-wrap: wrap; gap: 6px; }
+.ids span { font-family: var(--mono); font-size: 12.5px; padding: 1px 7px; border-radius: 4px;
+  background: var(--bad-bg); color: var(--bad); }
+.n-field { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
+.n-field input[type=number] { width: 5.5em; height: 40px; font-size: 16px; }
 #requests:empty { display: block; }
 #requests:empty::before { content: "No requests yet. Press Send and each answer streams here, token by token.";
   display: block; padding: 22px; border: 1px dashed var(--line-strong); border-radius: 10px;
@@ -307,6 +333,11 @@ body:has(#conn[data-up="false"]) .counters { opacity: 0.5; }
       <button class="primary" data-mode="one">Send</button>
       <button data-mode="eight">Send 8 at once</button>
       <button data-mode="flood" title="Starts __FLOOD__ requests, more than the gateway runs and queues">Flood (__FLOOD__)</button>
+      <span class="n-field">
+        <label for="count">N</label>
+        <input type="number" id="count" value="12" min="1" max="__MAX_COUNT__">
+        <button data-mode="n">Send N</button>
+      </span>
     </div>
   </div>
   <div class="batch">
@@ -320,6 +351,10 @@ body:has(#conn[data-up="false"]) .counters { opacity: 0.5; }
 
 <section aria-labelledby="requests-title">
 <h2 id="requests-title">Requests</h2>
+<div class="bursts">
+  <div id="burst" aria-live="polite"></div>
+  <div id="refused"></div>
+</div>
 <div class="lower">
   <div class="requests" id="requests"></div>
   <aside class="panel events" aria-labelledby="events-title">
@@ -335,7 +370,7 @@ never from this page. Pauses are timed by this browser.</footer>
 
 <script>
 "use strict";
-const MAX_CARDS = 24, MAX_CHARS = 1500, MAX_LOG = 40;
+const MAX_CARDS = 24, MAX_LIVE_CARDS = 100, MAX_CHARS = 1500, MAX_LOG = 40, MAX_SEEN = 500, MAX_REFUSED = 60;
 const BATCH_SIZES = [1, 2, 4, 8, 16];
 const $ = (id) => document.getElementById(id);
 
@@ -657,11 +692,10 @@ async function askBatch(size) {
 const cards = new Map();
 function startCard(d) {
   const node = el("article", "req");
-  node.dataset.state = "running";
+  node.dataset.state = "waiting";
   const title = el("h3");
   const rid = el("span", "rid", "");
-  const badge = el("span", "badge", "running");
-  badge.dataset.state = "running";
+  const badge = el("span", "badge", "waiting");
   title.append(el("span", "", d.id), rid, badge);
   const meta = el("p", "meta", d.prompt);
   const stream = el("p", "stream");
@@ -670,11 +704,82 @@ function startCard(d) {
   $("requests").prepend(node);
   cards.set(d.id, { node, badge, rid, stream, meta, foot, max: d.max_tokens, count: 0, chars: 0,
     last: -1, dups: 0, gaps: 0, failovers: 0, paused: null, ended: false });
-  while (cards.size > MAX_CARDS) {
-    const [oldest] = cards.keys();
-    cards.get(oldest).node.remove();
-    cards.delete(oldest);
+  track(d.id, "waiting");
+  trim();
+}
+
+/* At most MAX_CARDS ended cards stay, the newest. Running cards stay (the server runs at most
+   MAX_ACTIVE from the page), so a flood never hides the requests being served; past
+   MAX_LIVE_CARDS cards in all the oldest goes whatever its state. */
+function trim() {
+  let ended = 0;
+  for (const c of cards.values()) if (c.ended) ended++;
+  for (const [id, c] of cards) {
+    if (ended <= MAX_CARDS && cards.size <= MAX_LIVE_CARDS) return;
+    if (c.ended && ended > MAX_CARDS) { ended--; c.node.remove(); cards.delete(id); }
+    else if (cards.size > MAX_LIVE_CARDS) { if (c.ended) ended--; c.node.remove(); cards.delete(id); }
   }
+}
+
+/* where each request from this page is, for the burst counts; kept when its card is dropped */
+const seen = new Map();
+function track(id, where) {
+  seen.delete(id);
+  seen.set(id, where);
+  while (seen.size > MAX_SEEN) seen.delete(seen.keys().next().value);
+}
+
+let burst = null;
+function drawBurst() {
+  if (!burst) return;
+  const n = { waiting: 0, streaming: 0, done: 0, refused: 0, failed: 0 }, failed = {};
+  for (const id of burst.ids) {
+    const where = seen.get(id) || "waiting";
+    if (where === "waiting" || where === "streaming" || where === "done") n[where]++;
+    else if (where === "RESOURCE_EXHAUSTED") n.refused++;
+    else { n.failed++; failed[where] = (failed[where] || 0) + 1; }
+  }
+  const sent = burst.ids.length, served = sent - n.refused - n.failed;
+  let text = (burst.skipped ? burst.asked + " asked, " + sent + " sent: " : sent + " sent: ") +
+    served + " served, " + n.refused + " refused" + (n.refused ? " (RESOURCE_EXHAUSTED)" : "");
+  if (n.failed) {
+    text += ", " + n.failed + " failed (" + Object.entries(failed).map(([k, v]) => k + " " + v).join(", ") + ")";
+  }
+  if (burst.skipped) text += ", " + burst.skipped + " not started (too many running from this page)";
+  const box = $("burst");
+  box.textContent = "";
+  box.append(el("h3", "", "Last burst: " + burst.label + " at " + burst.at), el("p", "headline", text));
+  const tally = el("div", "tally");
+  for (const [key, label, tone] of [["streaming", "streaming", "accent"],
+      ["waiting", "waiting for a first token", ""], ["done", "done", "ok"],
+      ["refused", "refused", "bad"], ["failed", "failed", "bad"]]) {
+    const item = el("div");
+    item.dataset.tone = n[key] ? tone : "";
+    item.append(el("b", "", String(n[key])), el("span", "", label));
+    tally.append(item);
+  }
+  box.append(tally);
+}
+
+/* requests that ended before their first token leave the card grid for one compact list,
+   so a flood's refusals never push the served requests off the screen */
+const refused = [];
+function drawRefused() {
+  const box = $("refused");
+  box.textContent = "";
+  if (!refused.length) return;
+  const outcomes = {};
+  for (const r of refused) outcomes[r.outcome] = (outcomes[r.outcome] || 0) + 1;
+  const head = el("p");
+  head.append(el("b", "", String(refused.length)), el("span", "", " ended before a first token (" +
+    Object.entries(outcomes).map(([k, v]) => k + " " + v).join(", ") + "), newest first"));
+  const list = el("div", "ids");
+  for (const r of refused.slice().reverse()) {
+    const chip = el("span", "", r.id);
+    chip.title = r.outcome + (r.detail ? ": " + r.detail : "");
+    list.append(chip);
+  }
+  box.append(head, list);
 }
 
 function mark(card, kind, text) {
@@ -692,8 +797,14 @@ function pause(card, why) {
 }
 
 function addToken(d) {
+  if (seen.get(d.id) === "waiting") { track(d.id, "streaming"); drawBurst(); }
   const card = cards.get(d.id);
   if (!card) return;
+  if (card.count === 0) {
+    card.node.dataset.state = "running";
+    card.badge.textContent = "running";
+    card.badge.dataset.state = "running";
+  }
   card.count++;
   if (d.rid !== undefined) card.rid.textContent = "rid " + d.rid;
   if (card.paused !== null) {
@@ -725,9 +836,18 @@ function addToken(d) {
 }
 
 function endCard(d) {
+  if (seen.has(d.id)) { track(d.id, d.outcome); drawBurst(); }
   const card = cards.get(d.id);
   if (!card) return;
   const done = d.outcome === "done";
+  if (!done && card.count === 0) {
+    card.node.remove();
+    cards.delete(d.id);
+    refused.push({ id: d.id, outcome: d.outcome, detail: d.detail });
+    if (refused.length > MAX_REFUSED) refused.shift();
+    drawRefused();
+    return;
+  }
   card.ended = true;
   card.paused = null;
   card.node.dataset.paused = "";
@@ -746,18 +866,25 @@ function endCard(d) {
       " gaps" + failovers;
     card.foot.dataset.tone = card.dups || card.gaps ? "bad" : "";
   }
+  trim();
 }
 
 /* ---------------------------------------------------------------- wiring */
 
 for (const button of document.querySelectorAll("button[data-mode]")) {
   button.addEventListener("click", async () => {
-    const count = Number($("max").value);
-    const { ok, data } = await post("/generate", {
-      prompt: $("prompt").value, max_tokens: count, mode: button.dataset.mode,
-    });
-    if (!ok) say(data.error || "the request was refused", true);
-    else say(data.skipped ? "started " + data.ids.length + ", " + data.skipped + " skipped (too many running)" : "", false);
+    const mode = button.dataset.mode;
+    const body = { prompt: $("prompt").value, max_tokens: Number($("max").value), mode };
+    if (mode === "n") body.count = Number($("count").value);
+    const { ok, data } = await post("/generate", body);
+    if (!ok) { say(data.error || "the request was refused", true); return; }
+    say(data.skipped ? "started " + data.ids.length + ", " + data.skipped + " skipped (too many running)" : "", false);
+    const asked = data.ids.length + data.skipped;
+    if (asked > 1) {
+      const label = mode === "n" ? "Send N (" + asked + ")" : button.textContent;
+      burst = { asked, ids: data.ids, skipped: data.skipped, at: clock(), label };
+      drawBurst();
+    }
   });
 }
 

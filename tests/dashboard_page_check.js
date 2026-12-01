@@ -48,13 +48,14 @@ class Text {
 }
 
 const ids = {};
-for (const id of ["pipeline", "counters", "prompt", "max", "requests", "message", "conn", "theme",
-    "batch", "batchnote", "log"]) {
+for (const id of ["pipeline", "counters", "prompt", "max", "count", "requests", "message", "conn",
+    "theme", "batch", "batchnote", "log", "burst", "refused"]) {
   ids[id] = new Node("div");
 }
 ids.prompt.value = "The capital of France is";
 ids.max.value = "16";
-const modeButtons = ["one", "eight", "flood"].map((mode) => {
+ids.count.value = "4";
+const modeButtons = ["one", "eight", "flood", "n"].map((mode) => {
   const button = new Node("button");
   button.dataset.mode = mode;
   return button;
@@ -78,8 +79,11 @@ const sandbox = {
   },
   EventSource,
   fetch: async (path, options) => {
-    fetched.push({ path, body: JSON.parse(options.body), headers: options.headers });
-    return { ok: true, json: async () => ({ ok: true, ids: ["d1"], skipped: 0 }) };
+    const body = JSON.parse(options.body);
+    fetched.push({ path, body, headers: options.headers });
+    const reply = body.mode === "n" ? { ok: true, ids: ["d60", "d61", "d62"], skipped: 1 }
+      : { ok: true, ids: ["d1"], skipped: 0 };
+    return { ok: true, json: async () => reply };
   },
   console,
   setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
@@ -179,9 +183,11 @@ assert.strictEqual(card.find((x) => x.className === "badge")[0].textContent, "do
 assert.ok(card.textContent.includes("1 duplicate, 1 gaps, through 1 failover"), card.textContent);
 source.emit("start", { id: "d2", prompt: "x", max_tokens: 4 });
 source.emit("end", { id: "d2", outcome: "RESOURCE_EXHAUSTED", detail: "queue full", tokens: 0 });
-const failed = ids.requests.children[0].find((x) => x.className === "badge")[0];
-assert.strictEqual(failed.textContent, "RESOURCE_EXHAUSTED");
-assert.strictEqual(failed.dataset.bad, "true");
+assert.ok(ids.requests.children[0].removed, "a request refused before a token leaves the grid");
+assert.ok(ids.refused.textContent.includes("1 ended before a first token (RESOURCE_EXHAUSTED 1)"),
+  ids.refused.textContent);
+const chip = ids.refused.find((x) => x.tag === "span" && x.textContent === "d2")[0];
+assert.strictEqual(chip.title, "RESOURCE_EXHAUSTED: queue full", "with its reason on hover");
 source.emit("token", { id: "gone", step: 0, text: "x", duplicate: false }); // no card: ignored
 
 // ---- with --batch-control the size can be set, and the page shows what is in use
@@ -195,8 +201,17 @@ assert.ok(ids.batchnote.textContent.includes("In use: 4, window 2 ms"));
 assert.ok(logText().includes("Micro-batch now 4, window 2 ms"), "a new setting is an event");
 
 // ---- the cards are capped
+const shown = () => ids.requests.children.filter((c) => !c.removed);
 for (let i = 3; i < 40; i++) source.emit("start", { id: `d${i}`, prompt: "x", max_tokens: 1 });
-assert.ok(ids.requests.children.filter((c) => !c.removed).length <= 24, "at most 24 cards");
+assert.ok(shown().length >= 37, "running cards are never dropped for newer ones");
+for (let i = 3; i < 40; i++) {
+  source.emit("token", { id: `d${i}`, step: 0, text: "t", duplicate: false });
+  source.emit("end", { id: `d${i}`, outcome: "done", tokens: 1 });
+}
+assert.ok(shown().length <= 24, "at most 24 cards once they end");
+assert.ok(shown().some((c) => c.textContent.includes("d39")), "the newest are kept");
+for (let i = 100; i < 230; i++) source.emit("start", { id: `d${i}`, prompt: "x", max_tokens: 1 });
+assert.ok(shown().length <= 100, "and at most 100 in all");
 
 // ---- a stream the server refuses is tried again later, not left dead
 source.readyState = 2; // what a browser does after a 503 on /events
@@ -244,5 +259,24 @@ assert.strictEqual(timers.length, 1, "no second timer while the browser retries"
   assert.ok(ids.batchnote.textContent.includes("Asked for 8"), "a request not yet applied says so");
   sources[1].emit("state", { ...control, batch: { max_batch: 8, window_ms: 2 } });
   assert.ok(ids.batchnote.textContent.includes("In use: 8"), "and the applied size replaces it");
+
+  // ---- Send N asks for the count typed, and its burst is summed up live
+  sources[1].emit("start", { id: "d60", prompt: "x", max_tokens: 4 }); // may come before the reply
+  await modeButtons[3].click();
+  assert.deepStrictEqual(fetched.at(-1).body, {
+    prompt: "The capital of France is", max_tokens: 16, mode: "n", count: 4,
+  });
+  const burst = () => ids.burst.textContent;
+  assert.ok(burst().includes("Send N (4)"), burst());
+  assert.ok(burst().includes("4 asked, 3 sent: 3 served, 0 refused, 1 not started"), burst());
+  sources[1].emit("start", { id: "d61", prompt: "x", max_tokens: 4 });
+  sources[1].emit("start", { id: "d62", prompt: "x", max_tokens: 4 });
+  sources[1].emit("token", { id: "d60", rid: 1, step: 0, text: "a", duplicate: false });
+  sources[1].emit("end", { id: "d61", outcome: "RESOURCE_EXHAUSTED", detail: "queue full", tokens: 0 });
+  sources[1].emit("end", { id: "d62", outcome: "UNAVAILABLE", detail: "gone", tokens: 0 });
+  assert.ok(burst().includes("3 sent: 1 served, 1 refused (RESOURCE_EXHAUSTED), 1 failed (UNAVAILABLE 1)"), burst());
+  assert.ok(burst().includes("1streaming"), "live counts: " + burst());
+  sources[1].emit("end", { id: "d60", outcome: "done", tokens: 1 });
+  assert.ok(burst().includes("1done") && burst().includes("0streaming"), burst());
   console.log("page script ok");
 })().catch((err) => { console.error(err); process.exit(1); });
