@@ -172,7 +172,7 @@ line per request, with the time in four parts, to its metrics file, not the term
 segment 6 shows them (`recovery.csv` in the report).
 
 Audience sees: Stage 0 dead, then alive with a higher epoch. The client stream pauses and
-continues with no repeated or missing token. The "Duplicate tokens (always 0)" tile stays 0.
+continues with no repeated or missing token. The "Duplicate tokens delivered" tile stays 0.
 
 Fallback: the recorded run. Backup, during questions only: run X5 once on Stage 0 against
 the live system. It first runs its own fault-free reference, so it takes a few minutes:
@@ -199,7 +199,7 @@ next Beat, exits, and its supervisor starts a new one. The new Stage 0 registers
 epoch, and the requests replay and finish.
 
 Audience sees: the "Stale outputs dropped" tile rises (its hover lists `stale_attempt`) when a
-late output arrives, "Duplicate tokens (always 0)" stays 0, and the request ends with its full
+late output arrives, "Duplicate tokens delivered" stays 0, and the request ends with its full
 output.
 
 What this shows, stated as it is: live, the late outputs are rejected by their attempt. A
