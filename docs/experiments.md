@@ -144,8 +144,8 @@ repeat again, at most N times per stage, only when that is its one failure. The 
 attempt stays in the output marked `replaced` and is listed in the summary. Report how many
 there were.
 
-The replacement must load and serve before the 8 s are up, 2 s of which pass before the
-heartbeat timeout. If repeats fail on that, free memory on the stage's laptop. Detection
+The replacement must load and serve before the 8 s are up, of which the heartbeat timeout
+takes the first 5 s by default, leaving about 3 s. If repeats fail on that, free memory on the stage's laptop. Detection
 also needs the gateway's `--heartbeat-timeout` to stay well below 8 s.
 
 **Restoring.** After each X6 repeat the runner kills the old worker through its supervisor,
