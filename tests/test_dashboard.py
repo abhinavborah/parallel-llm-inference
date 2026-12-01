@@ -53,6 +53,7 @@ class FakeSupervisor:
             "ready": True,
             "last_respawn_seconds": None,
             "free_ram_bytes": self.free,
+            "os": supervisor.os_name(),
         }
 
     def apply(self, action):
@@ -254,7 +255,10 @@ def test_the_state_event_describes_each_stage_the_queue_and_the_laptops(system):
         assert 0 <= info["beat_age_s"] < 2
         host = state["hosts"][str(stage)]
         assert host["state"] == "running" and host["free_ram_bytes"] == 123_456_789
+        assert host["os"] == supervisor.os_name()  # kept from the supervisor's reply
     assert state["hosts"]["gateway"]["free_ram_bytes"] > 0
+    assert state["hosts"]["gateway"]["os"] == supervisor.os_name()
+    assert state["hosts"]["gateway"]["host"] == "127.0.0.1"  # the host of the gateway address
     assert (state["running"], state["queued"], state["max_queued"]) == (0, 0, 3)
     assert state["in_flight"] == 0 and state["tokens_out"] == 0
     assert (state["rejects"], state["stale"], state["duplicates"]) == (0, 0, 0)
@@ -898,6 +902,7 @@ def test_the_addresses_come_from_the_hosts_file(tmp_path, monkeypatch):
         assert dash.target == "127.0.0.1:50050"  # its own gateway, on loopback
         assert dash.supervisors == {0: "10.0.0.2:50061", 1: "10.0.0.1:50062"}
         assert dash.batch_file is None  # the page sets no batch size unless asked to
+        assert dash.gateway_host == "10.0.0.1"  # the gateway's laptop, from the hosts file
     finally:
         dash.close()
     dash = dashboard.from_config(types.SimpleNamespace(), ("127.0.0.1", 0), batch_control=True)

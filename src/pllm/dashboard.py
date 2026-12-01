@@ -9,9 +9,10 @@ from the scripts that read the metrics files, never from this page.
 - GET /events     server-sent events. "state" once a second: each stage alive, dead or
                   unknown with its epoch and the age of its last Beat; the running, queued
                   and in-flight counts; tokens per second; requests rejected; results
-                  dropped as stale, by reason; duplicate tokens; and the free memory of each
-                  laptop, as its supervisor reports it. And, for the requests sent from the
-                  page, "start", "token" and "end" events, and "fault" for each button.
+                  dropped as stale, by reason; duplicate tokens; and the free memory and
+                  operating system of each laptop, as its supervisor reports them. And, for
+                  the requests sent from the page, "start", "token" and "end" events, and
+                  "fault" for each button.
 - POST /generate  {"prompt", "max_tokens", "mode"}, mode one, eight or flood, or mode n with
                   "count", a whole number from 1 to MAX_COUNT. Each request
                   goes to the gateway's own Frontend over gRPC on loopback, so deadlines, the
@@ -53,6 +54,7 @@ import psutil
 
 from pllm import batching, config, faults
 from pllm.proto import protocol_pb2, protocol_pb2_grpc
+from pllm.supervisor import os_name
 
 log = logging.getLogger("pllm.dashboard")
 
@@ -161,7 +163,8 @@ class Dashboard:
     from the page are sent to; supervisors maps a stage to the "host:port" of its
     supervisor; bind is the (host, port) to listen on, with port 0 for a free one.
     batch_file is the micro-batch control file the gateway reads (--batch-control), or None
-    when it reads none, so the page cannot change the setting.
+    when it reads none, so the page cannot change the setting. gateway_host is the address
+    of the gateway's laptop shown on the page; by default the host of target.
     """
 
     def __init__(
@@ -174,6 +177,7 @@ class Dashboard:
         poll: float = SUPERVISOR_POLL_S,
         clock=time.monotonic,
         batch_file: Path | None = None,
+        gateway_host: str | None = None,
     ):
         host = bind[0]
         if host in ("", "0.0.0.0", "::"):
@@ -187,6 +191,7 @@ class Dashboard:
         self.poll = poll
         self.clock = clock
         self.batch_file = batch_file
+        self.gateway_host = gateway_host or target.rsplit(":", 1)[0]
         self._batch_lock = threading.Lock()  # the temporary file of write_atomic is per process
         self.hub = Hub()
         self.rate = Rate()
@@ -242,7 +247,11 @@ class Dashboard:
         with self._lock:
             hosts = {key: dict(value) for key, value in self._hosts.items()}
             duplicates = self.duplicates
-        hosts["gateway"] = {"free_ram_bytes": psutil.virtual_memory().available}
+        hosts["gateway"] = {
+            "free_ram_bytes": psutil.virtual_memory().available,
+            "os": os_name(),
+            "host": self.gateway_host,
+        }
         max_batch, window_ms = getattr(self.gateway, "batch", (1, 0.0))  # the setting in use
         return {
             **gateway,
@@ -286,7 +295,7 @@ class Dashboard:
             return {"reachable": False}
         if not isinstance(body, dict):
             return {"reachable": False}
-        keep = ("state", "restarts", "ready", "free_ram_bytes")
+        keep = ("state", "restarts", "ready", "free_ram_bytes", "os")
         return {"reachable": True, **{key: body.get(key) for key in keep}}
 
     # ------------------------------------------------------------------ requests
@@ -590,4 +599,5 @@ def from_config(
         {stage: config.supervisor_endpoint(stage).address for stage in (0, 1)},
         bind or (endpoint.host, endpoint.port),
         batch_file=batching.BATCH_FILE if batch_control else None,
+        gateway_host=hosts.gateway.host,
     )

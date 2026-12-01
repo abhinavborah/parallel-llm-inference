@@ -113,10 +113,14 @@ for (const stage of ["0", "1"]) {
   assert.ok(text.includes(state.stages[stage].addr), "the address is shown");
   assert.ok(/MiB|GiB/.test(text), "free RAM is shown in units");
   assert.ok(text.includes("worker running"), "the worker state from the supervisor is shown");
+  const host = state.stages[stage].addr.replace(/:\d+$/, "");
+  assert.ok(text.includes(state.hosts[stage].os + " laptop, " + host), "which laptop: " + text);
 }
 assert.strictEqual(value("running"), `${state.running} / ${state.max_running}`, "running");
 assert.strictEqual(value("queued"), `${state.queued} / ${state.max_queued}`, "queued");
 assert.strictEqual(value("dups"), "0", "duplicate tokens");
+assert.strictEqual(fact("ram").children[2].textContent,
+  state.hosts.gateway.os + " laptop, " + state.hosts.gateway.host, "the gateway's laptop");
 assert.notStrictEqual(fact("dups").dataset.bad, "true");
 assert.strictEqual(logText(), "", "the first state is not an event");
 

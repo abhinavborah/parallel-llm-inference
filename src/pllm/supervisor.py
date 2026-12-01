@@ -40,6 +40,7 @@ import argparse
 import json
 import logging
 import os
+import platform
 import signal
 import socket
 import subprocess
@@ -63,6 +64,16 @@ READY_TIMEOUT_SECONDS = 180.0  # how long a new worker may take to start listeni
 REQUEST_TIMEOUT_SECONDS = 10.0
 PARENT_ENV = "PLLM_SUPERVISOR_PID"  # the worker's guard against an orphaned run
 FAULT_ACTIONS = ("kill", "suspend", "resume")
+
+
+OS_NAMES = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}
+
+
+def os_name(system: str | None = None) -> str:
+    """This laptop's operating system as the dashboard names it. Not the hostname: that can
+    hold a person's name, and the page is projected."""
+    system = platform.system() if system is None else system
+    return OS_NAMES.get(system, system or "unknown")
 
 
 class NoWorker(RuntimeError):
@@ -189,8 +200,9 @@ class Supervisor:
             "restarts": self.restarts,
             "ready": self._ready.is_set(),
             "last_respawn_seconds": self.last_respawn_seconds,
-            # this laptop's memory, for the dashboard (R9.4)
+            # this laptop's memory and system, for the dashboard (R9.4)
             "free_ram_bytes": psutil.virtual_memory().available,
+            "os": os_name(),
             # the worker's own, for the Host B budget (R1.7, R7.14)
             **worker_memory(pid),
         }
