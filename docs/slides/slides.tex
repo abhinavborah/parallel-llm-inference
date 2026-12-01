@@ -1,6 +1,6 @@
 % Slide deck for the final presentation. Build: latexmk -pdf slides.tex
 % Layout follows the course lecture slides: 4:3, sans serif, blue titles over a red bar.
-\documentclass[aspectratio=43,11pt]{beamer}
+\documentclass[aspectratio=43,11pt,t]{beamer}
 
 \newcommand{\memberBname}{Metta Venkata Ramana Murthy}
 
@@ -17,7 +17,7 @@
 % Colours sampled from the lecture slides.
 \definecolor{lecblue}{RGB}{0,0,255}
 \definecolor{bardark}{RGB}{125,0,0}
-\definecolor{barlight}{RGB}{214,70,70}
+\definecolor{barlight}{HTML}{E8A0A0}
 \definecolor{lecred}{RGB}{153,0,0}
 \definecolor{lecmark}{RGB}{255,192,0}
 \definecolor{muted}{RGB}{110,110,110}
@@ -37,7 +37,7 @@
 \newcommand{\redbar}{%
   \begin{tikzpicture}
     \shade[top color=bardark,middle color=barlight,bottom color=bardark]
-      (0,0) rectangle (\textwidth,1.5mm);
+      (0,0) rectangle (\textwidth,1.1mm);
   \end{tikzpicture}}
 
 \setbeamertemplate{frametitle}{%
@@ -62,37 +62,33 @@
 
 \begin{document}
 
-\begin{frame}[plain]
-  \vspace*{6mm}
+\begin{frame}[plain,c]
   \redbar
-  \vspace{12mm}
+  \vspace{5mm}
   \begin{center}
     {\Large Pipeline-parallel LLM inference\\[1mm] with fault recovery\par}
     \vspace{8mm}
     Abhinav Borah\\[1mm]
     \memberBname\par
     \vspace{6mm}
-    Distributed Systems course project: Parallel LLM Inference\\[1mm]
+    Distributed Systems\\[1mm]
+    Course project, Monsoon 2026\\[1mm]
     IIIT Hyderabad
   \end{center}
-  \vspace{10mm}
+  \vspace{3mm}
   \redbar
 \end{frame}
 
-\begin{frame}{What the project asks, and what we built}
-  \renewcommand{\arraystretch}{1.35}
-  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.48\textwidth}@{}}
-    \toprule
-    \textcolor{muted}{Spec asks} & \textcolor{muted}{We built} \\
-    \midrule
-    Split layers over workers & Two laptops, 15 layers each \\
-    Activations by RPC & gRPC, raw fp32 \\
-    Order, KV state, bounds & Checks per request, queue 8 \\
-    Restart and replay & Supervisors, prompt replay \\
-    Drop stale outputs & Fencing \\
-    Micro-batching (optional) & Built; 30 to 55 tok/s (X8) \\
-    \bottomrule
-  \end{tabular}
+\begin{frame}{What we built}
+  \begin{itemize}
+    \item SmolLM2-135M split in two: 15 layers on each laptop
+    \item Activations sent between the stages over gRPC
+    \item Every request keeps its step order and its KV cache
+    \item Bounded queues and deadlines at the gateway
+    \item A dead worker is restarted and the prompt replayed
+    \item Late outputs from an old worker are dropped
+    \item Optional micro-batching: 30 to 55 tok/s
+  \end{itemize}
   \note{The model is SmolLM2-135M-Instruct, CPU fp32, greedy decoding, split at k = 15. It would fit on one laptop; we split it to show the distributed parts. Fencing uses request id, attempt, step and epoch. The gateway runs at most 14 requests, with an admission queue of 8, 8 credits for steps in flight, and a stage inbox of 16 messages per stream. Deadlines use the gateway clock only. Micro-batching (X8) runs up to B decode steps in one model call; it is off by default, and prompt and replay steps stay at batch 1.}
 \end{frame}
 
