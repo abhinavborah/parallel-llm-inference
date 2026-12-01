@@ -12,8 +12,10 @@ ordering violations. It also carries agreement_vs_b1: per job, matched by prompt
 fraction of generated token positions equal to the tokens of the B = 1 cell of the same
 repeat, as a mean over the jobs and a count of jobs with every token equal. A batched
 model call is not bit for bit the unbatched one, so this is agreement, not exact equality.
-The exit code is 0 only with zero ordering violations and no failed request. The control
-file is set back to "1 0" at the end.
+After the cells, one aggregate line per setting gives the spread (n, mean, stdev, min, max)
+of each metric and of the agreement over the repeats (default 3). The exit code is 0 only
+with zero ordering violations and no failed request. The control file is set back to "1 0"
+at the end.
 
 Single-process mode is the upper bound on Host A with no network: the whole model in this
 process serves the same requests in groups of B. Each prompt's prefill runs alone
@@ -44,7 +46,7 @@ from pllm.models import MODELS_DIR, PINNED, verify
 
 BATCHES = (1, 2, 4, 8)
 WINDOWS_MS = (0, 2, 5)
-REPEATS = 1
+REPEATS = 3
 REQUESTS = 16
 NEW_TOKENS = 32
 LENGTH = 128
@@ -110,6 +112,29 @@ def cell_line(b, w, repeat, cell, run, missing, reference) -> dict:
     }
 
 
+METRICS = ("throughput_tok_s", "tpot_mean_ms", *x2.METRICS[1:])
+
+
+def aggregate(cells: list[dict]) -> list[dict]:
+    """One line per setting with the spread of each metric and of the agreement over the
+    repeats."""
+    groups: dict[tuple[int, float], list[dict]] = {}
+    for line in cells:
+        groups.setdefault((line["b"], line["w_ms"]), []).append(line)
+    return [
+        {
+            "type": "aggregate",
+            "b": b,
+            "w_ms": w,
+            "repeats": len(lines),
+            **{name: x2.spread([line.get(name) for line in lines]) for name in METRICS},
+            "agreement_vs_b1_mean": x2.spread([line["agreement_vs_b1"]["mean"] for line in lines]),
+            "failed_requests": sum(line["failed_requests"] for line in lines),
+        }
+        for (b, w), lines in sorted(groups.items())
+    ]
+
+
 def sweep(call, metrics_path: Path, args, prompt_ids, emit, control: Path) -> list[dict]:
     """Every cell, repeat by repeat, B = 1 first in each, then the summary."""
     cells = []
@@ -129,6 +154,8 @@ def sweep(call, metrics_path: Path, args, prompt_ids, emit, control: Path) -> li
                 emit(cells[-1])
     finally:
         faults.write_atomic(control, "1 0\n")  # back to no batching; the ack follows
+    for line in aggregate(cells):
+        emit(line)
     emit(x2.summary_line(cells))
     return cells
 

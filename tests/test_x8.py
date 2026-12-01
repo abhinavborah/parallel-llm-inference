@@ -157,3 +157,21 @@ def test_single_process_agrees_with_b1_on_the_real_model():
         assert line["agreement_vs_b1"]["jobs"] == 2
         assert line["agreement_vs_b1"]["mean"] >= 0.6
     assert lines[0]["agreement_vs_b1"]["mean"] == 1.0
+
+
+def test_the_aggregate_gives_the_spread_of_each_setting_over_the_repeats():
+    def line(b, w, throughput, agree):
+        return {
+            "b": b,
+            "w_ms": w,
+            "throughput_tok_s": throughput,
+            "agreement_vs_b1": {"mean": agree},
+            "failed_requests": 0,
+        }
+
+    cells = [line(1, 0.0, 10.0, 1.0), line(4, 2.0, 20.0, 1.0), line(4, 2.0, 30.0, 0.5)]
+    rows = {(r["b"], r["w_ms"]): r for r in x8.aggregate(cells)}
+    assert rows[(4, 2.0)]["repeats"] == 2
+    assert rows[(4, 2.0)]["throughput_tok_s"]["mean"] == 25.0
+    assert rows[(4, 2.0)]["agreement_vs_b1_mean"]["min"] == 0.5
+    assert rows[(1, 0.0)]["throughput_tok_s"]["stdev"] is None
