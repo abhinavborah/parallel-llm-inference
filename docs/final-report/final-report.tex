@@ -287,7 +287,7 @@ concurrency 1, but its peak RSS (985.2~MiB at load, 797.4~MiB while serving) is 
 \centering
 \begin{tikzpicture}
 \begin{axis}[
-  width=\columnwidth, height=5.0cm,
+  width=\columnwidth, height=4.0cm,
   xmode=log, log basis x=2,
   xtick={1,2,4,8,16}, xticklabels={1,2,4,8,16},
   xlabel={Concurrency}, ylabel={Tokens/s},
@@ -350,7 +350,7 @@ of the delay, as expected; this fit was reported, not checked.
 \centering
 \begin{tikzpicture}
 \begin{axis}[
-  width=\columnwidth, height=5.0cm,
+  width=\columnwidth, height=4.0cm,
   xlabel={Injected delay per hop $d$ (ms)}, ylabel={TPOT (ms)},
   xmin=-2, xmax=52, ymin=0, ymax=240,
   legend columns=2,
@@ -504,7 +504,7 @@ with 0 disk faults in the measured cells.
 \centering
 \begin{tikzpicture}
 \begin{axis}[
-  width=\columnwidth, height=5.0cm,
+  width=\columnwidth, height=4.0cm,
   xlabel={Split point $K$ (layers on Stage 0)}, ylabel={Tokens/s},
   xtick={4,8,11,15}, xmin=3, xmax=16, ymin=0, ymax=62,
   legend style={font=\footnotesize, at={(0.98,0.98)}, anchor=north east},
