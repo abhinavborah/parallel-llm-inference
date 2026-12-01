@@ -223,7 +223,8 @@ def test_the_pause_doubles_up_to_its_cap_and_never_passes_the_deadline(monkeypat
     assert slept == pytest.approx([0.075, 0.15, 0.3, 0.6, 1.2, cap, cap, cap])
     request.deadline = time.monotonic() + 0.01
     gateway_module.Gateway._pause(request)
-    assert slept[-1] <= 0.01
+    # deadline minus now can round a hair above 0.01 when Windows' clock does not tick between reads
+    assert slept[-1] <= 0.01 + 1e-9
 
 
 # -------------------------------------------------------------- R6.10: a slow worker
