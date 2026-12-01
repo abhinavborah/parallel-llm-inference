@@ -140,6 +140,25 @@ mode, and a role that never answered before the run stopped is recorded with its
 The launch record of a session holds the network name and this round trip for every run in
 that session, so the records of scripts run during it leave `rtt_ms` null unless given one.
 
+## Quick setup
+
+`pllm.setup` does steps 6 to 9 of the checklist below on each laptop. It asks which roles this
+laptop runs (the other laptop gets the rest), the other laptop's IP and the model; each answer
+also has a flag. It writes `config/hosts.local.toml`, downloads the weights if missing, prints
+the Windows firewall rule filled in (it never changes the firewall), runs this laptop's half of
+the probe with `--probe`, and prints the `PLLM_CONFIG` line and the launch command. Stop any
+launcher before `--probe`. For the usual layout:
+
+```
+# Mac: gateway, Stage 1 and the dashboard
+uv run python -m pllm.setup --role a --peer <Windows IP> --network college-wifi --probe
+# Windows: Stage 0
+uv run python -m pllm.setup --role b --peer <Mac IP> --network college-wifi --probe
+```
+
+`--roles` takes any set of `gateway`, `stage0` and `stage1` instead of `--role`. Both laptops
+print a `Layout:` line; check that it is the same on both. The manual steps stay valid.
+
 ## Session checklist
 
 At the start of every two-laptop session, on the college Wi-Fi or the phone hotspot fallback,

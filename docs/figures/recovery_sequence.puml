@@ -1,0 +1,38 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam NoteBackgroundColor #F2F2F2
+skinparam ParticipantBackgroundColor #E6E6E6
+skinparam dpi 200
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 14
+skinparam sequenceMessageAlign left
+hide footbox
+
+participant Gateway as g
+participant "Stage 0" as s0
+participant "Old Stage 1\nepoch e" as old
+participant Supervisor as sup
+participant "New Stage 1\nepoch e+1" as new
+
+== Failure and detection ==
+old -> old : killed or\nsuspended
+g ->x old : stream break\nor 5 s timeout
+note over g : epoch e dead\nattempt a+1
+
+== Respawn ==
+sup -> new : start worker
+new -> g : Register
+g -> new : epoch e+1
+g -> s0 : route update
+
+== Replay, attempt a+1 ==
+g -> s0 : prompt, then sent tokens
+s0 -> new : activations
+new -> g : tokens
+note over g : checked against history\nnot sent again
+
+== Late output ==
+old -> g : token, attempt a
+note over g : dropped as stale
+@enduml

@@ -33,6 +33,8 @@ page. Ctrl-C in the first terminal stops every process. Tests: `uv run pytest`.
 
 For two laptops, follow "Session checklist" in [docs/running.md](docs/running.md): one hosts file on both laptops, the
 Windows firewall rules, the network probe, then each laptop's launcher.
+`uv run python -m pllm.setup --role a` (or `--role b`) does the per-laptop part: see "Quick
+setup" in the same file.
 
 ## Requirements
 
@@ -59,6 +61,9 @@ uv run python -m pllm.models qwen3-0.6b
 - [docs/experiments.md](docs/experiments.md): how to run X1a to X9 and what each reports, and
   how to build the report tables.
 - [docs/report.md](docs/report.md): the final report and its evidence table.
+- [docs/final-report/final-report.pdf](docs/final-report/final-report.pdf): the final report as an IEEE two-column paper (LaTeX source beside it).
+- [docs/slides/slides.pdf](docs/slides/slides.pdf): the presentation slides (Beamer source beside it).
+- [docs/figures/](docs/figures/): PlantUML sources of the architecture, decode and recovery diagrams.
 - [docs/demo.md](docs/demo.md): the live demo script.
 - [docs/brd.md](docs/brd.md): requirements and their status.
 

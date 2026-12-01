@@ -1,0 +1,23 @@
+@startuml
+' Slide-only view of one decode step. Full diagram: docs/figures/decode_sequence.puml
+skinparam monochrome true
+skinparam shadowing false
+skinparam NoteBackgroundColor #F2F2F2
+skinparam ParticipantBackgroundColor #E6E6E6
+skinparam dpi 200
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 18
+skinparam sequenceMessageAlign left
+hide footbox
+
+participant Client as c
+participant Gateway as g
+participant "Stage 0" as s0
+participant "Stage 1" as s1
+
+g -> s0 : last token\nrid, attempt, step
+s0 -> s1 : activation\n576 x 4 B
+s1 -> g : next token\nwith epoch
+note over g : filter, keep history
+g -> c : token, once
+@enduml

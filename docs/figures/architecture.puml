@@ -1,0 +1,33 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam RectangleBackgroundColor #F2F2F2
+skinparam ActorBackgroundColor #E6E6E6
+skinparam NodeBackgroundColor #FFFFFF
+skinparam dpi 200
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 13
+skinparam nodesep 70
+skinparam ranksep 70
+
+node "Host B (Windows)" as hostB {
+  rectangle "Supervisor B" as supB
+  rectangle "Stage 0\nlayers 0 to 14" as s0
+}
+
+node "Host A (macOS)" as hostA {
+  rectangle "Supervisor A" as supA
+  rectangle "Stage 1\nlayers 15 to 29" as s1
+  rectangle "Gateway" as gw
+}
+
+actor Client as client
+
+supB -down[#black]-> s0
+supA -down[#black]-> s1
+s0 -right[#black]-> s1 : activations
+s1 -down[#black]-> gw : tokens
+gw -left[#black]-> s0 : token ids
+s0 .[#black].> gw : heartbeat
+gw -right[#black]-> client : gRPC stream
+@enduml
