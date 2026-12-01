@@ -471,7 +471,7 @@ def test_a_flood_beyond_the_slots_and_the_queue_is_refused_and_counted_as_reject
     assert outcomes == ["RESOURCE_EXHAUSTED"] * 7 + ["done"] * 3
     assert state["rejects"] == 7 and state["duplicates"] == 0
     refused = [e for e in ends if e["outcome"] == "RESOURCE_EXHAUSTED"]
-    assert all("more are waiting" in e["detail"] for e in refused)
+    assert all("the gateway is full" in e["detail"] for e in refused)
 
 
 def test_a_repeated_step_in_a_relayed_stream_is_counted_as_a_duplicate(system):
