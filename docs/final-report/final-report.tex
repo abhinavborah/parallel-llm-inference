@@ -1,0 +1,498 @@
+\documentclass[10pt,conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{xurl}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{cite}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{tabularx}
+\pgfplotsset{compat=1.17}
+
+\hypersetup{colorlinks=true, linkcolor=black, citecolor=black, urlcolor=blue}
+\setlist[enumerate]{topsep=2pt,itemsep=1pt,parsep=0pt,leftmargin=*}
+\setlist[itemize]{topsep=2pt,itemsep=1pt,parsep=0pt,leftmargin=*}
+
+\newcommand{\code}[1]{\texttt{\upshape #1}}
+\newcommand{\mail}[1]{\href{mailto:#1}{#1}}
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+% Member B details: fill in before submission.
+\newcommand{\memberBname}{Member B name}
+\newcommand{\memberBmail}{memberb@students.iiit.ac.in}
+
+\graphicspath{{../figures/}}
+
+\title{Pipeline-Parallel LLM Inference Across Two Laptops with Worker Recovery: Final Report}
+
+\author{%
+\begin{tabular}{@{}c@{\hspace{2.5em}}c@{}}
+\normalsize Abhinav Borah & \normalsize \memberBname\\
+\footnotesize\mail{abhinav.borah@students.iiit.ac.in} & \footnotesize\mail{\memberBmail}\\
+\footnotesize Host A (macOS) & \footnotesize Host B (Windows), GitHub \code{murthymetta2002}\\
+\multicolumn{2}{c}{\footnotesize IIIT Hyderabad}
+\end{tabular}}
+
+\begin{document}
+\maketitle
+
+\noindent{\bfseries\textit{Abstract.}\quad We split SmolLM2-135M-Instruct into two pipeline stages
+on two laptops, a macOS machine and a Windows machine, and serve it through a gateway over gRPC
+on college Wi-Fi. The gateway keeps per-request order and bounds its queues and the steps in
+flight. Each stage keeps a KV cache per request. A supervisor restarts a failed worker, and the
+gateway replays the prompt to rebuild its state. Outputs are fenced by request id, attempt, step and
+epoch. On each host the split gives the same tokens as one process (250 of 250, maximum logit
+difference 0.0). Across the laptops 800 of 800 tokens agree with each host's reference. The
+pipeline reached 28.9 tokens/s at concurrency 8 against 81.4 tokens/s for one process on the Mac,
+since each token crosses the Wi-Fi twice. After a stage is killed, every request finishes with the
+fault-free tokens and no duplicates, with a mean recovery of 5587 ms for Stage 1 and 9186 ms for
+Stage 0. Moving layers to the faster host raised throughput at concurrency 4
+from 28.6 tokens/s at the even split to 45.6 at $k = 8$ and 45.1 at the chosen $k = 4$, whose
+repeats spread from 25.9 to 55.1.}
+
+\medskip
+\noindent Distributed Systems course project, topic 38, IIIT Hyderabad.
+
+\vspace{2pt}
+\noindent\textbf{Code:} {\small\url{https://github.com/abhinavborah/parallel-llm-inference}}
+
+\section{Introduction}
+
+The course spec, topic 38~\cite{spec}, asks for pipeline inference of a small language model
+across two worker processes. Layers are split between the workers and activations travel over
+RPC. Per-request ordering and KV-cache state must hold. Bounded queues, timeouts and optional
+micro-batching keep the stages busy. A failed worker is restarted and the prompt is replayed to
+rebuild its state, and stale outputs are dropped by request and step identifiers. The output is
+compared with single-process inference, and the report gives token latency, throughput and
+transferred bytes.
+
+Pipeline model parallelism splits a model by layers and sends activations from one stage to the
+next, as in GPipe~\cite{gpipe}; Megatron-LM~\cite{megatron} splits the work inside each layer
+instead. Our model would fit on one machine. We split it to exercise the distributed mechanisms,
+and the smaller laptop forces a memory-aware split.
+
+We built a gateway, two stage workers, a supervisor per laptop and a fault injector in Python
+with PyTorch~\cite{pytorch} and gRPC~\cite{grpc}. Every number below comes from a script and its run
+record; the timed results come from one two-laptop session on 2026-12-01. The split equals one process on each host
+and agrees with it across hosts. The pipeline is slower than one process at every concurrency
+we ran. Every repeat of a killed stage recovered with the fault-free tokens, and under twice the
+measured capacity the admission queue never grew past 8 with the bound on.
+
+\section{System design}
+
+\subsection{Processes and placement}
+
+Fig.~\ref{fig:arch} shows the placement. Host A (macOS arm64, 24~GB) runs the gateway and
+Stage~1. Host B (Windows 11 x86-64, 5.85~GiB) runs Stage~0. Each laptop runs a supervisor that
+starts its worker and restarts it after any exit, with a growing pause of 0, 0.5, 1, 2, then
+5~s.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{architecture.pdf}
+\caption{Placement and links. Solid arrows carry requests, steps and results; dashed arrows are
+registration, heartbeats and supervision.}
+\label{fig:arch}
+\end{figure}
+
+The gateway holds only the tokenizer and the model config. It owns the request table, the
+epochs, admission, the decode loop, the result filter and the metrics. Stage~0 holds the
+embedding (read through a memory map) and layers 0 to $k-1$. Stage~1 holds layers $k$ to 29, the
+final norm, the LM head and greedy argmax.
+
+\subsection{Model and split}
+
+The model is SmolLM2-135M-Instruct~\cite{smollm2}, 30 layers, hidden size 576, run in CPU fp32
+with greedy decoding. Our own forward pass in PyTorch (RMSNorm, RoPE, grouped-query attention,
+SwiGLU, tied embeddings) loads the safetensors weights directly; Hugging Face transformers serves
+only as the test oracle. The committed split is $k = 15$, the even split. A request's KV cache
+costs 23,040 bytes per position per stage. Prompts are 50 passages of The Adventures of Sherlock
+Holmes~\cite{gutenberg}, each cut to 16, 128 and 512 tokens.
+
+\subsection{Protocol}
+
+The protocol is gRPC with four services. \code{Frontend.Generate} takes a prompt from the
+client and streams tokens back. \code{Control.Register} returns an epoch for a stage
+after checking its model id, weights sha256 and layer range. \code{Control.Heartbeat} is a
+bidirectional stream: Beats and Nacks go up, route updates and Frees come down.
+\code{Stage.Steps} streams step messages from the gateway to Stage~0 and from Stage~0 to
+Stage~1. \code{Results.Push} streams results from Stage~1 to the gateway.
+
+Each step carries the request id, attempt, step, \code{start\_pos}, length, target and sender
+epochs, a replay flag, token ids or activations, and \code{budget\_ms}, the time left when it was
+sent. Activations are raw little-endian fp32 bytes with dtype and shape. No clock is compared
+across machines: a stage turns \code{budget\_ms} into a deadline on its own clock. Every channel
+among the gateway and the stages sends a keepalive ping after 2~s without traffic and closes the
+connection when the ack is 8~s late.
+
+Fig.~\ref{fig:decode} shows one request. The gateway sends the prompt to Stage~0 as one message
+at \code{start\_pos} 0, then one token per step.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{decode_sequence.pdf}
+\caption{Prefill and decode of one request. Every message carries request id, attempt and
+step.}
+\label{fig:decode}
+\end{figure}
+
+\section{Correctness and fault handling}
+
+\subsection{Ordering and KV state}
+
+Each request is strictly sequential; requests interleave freely. Each stage checks that the step
+rises per request and attempt, and the gateway checks the hop out of Stage~1. Each request id has
+its own KV cache on each stage. A message whose \code{start\_pos} equals the cached length
+appends; a lower one truncates and then appends; a higher one is refused with a \code{GAP} Nack,
+which makes the gateway replay. Truncating at a message boundary and then appending is bitwise
+equal to a fresh run. A Free releases the cache on both stages.
+
+\subsection{Fencing and the result filter}
+
+Before a stage caches or forwards a message it checks, in order: the target epoch is its own
+(\code{WRONG\_EPOCH}); the sender epoch is the live upstream epoch (\code{BAD\_SENDER}); the
+attempt is not older than the newest one that used the cache (\code{STALE\_ATTEMPT}). At the
+gateway, a result is accepted only when its request is running and its attempt, step and epoch
+match the attempt, the awaited step and the live epoch of Stage~1. Anything else is dropped and
+counted by reason (\code{stale\_attempt}, \code{stale\_epoch}, \code{duplicate} and others). Only
+accepted results reach the client, so delivery is exactly once although computation is at least
+once.
+
+\subsection{Detection, restart and replay}
+
+The gateway declares a stage epoch dead when its heartbeat stream ends (\code{stream\_break}),
+when no Beat arrives for the heartbeat timeout of 5.0~s (\code{heartbeat\_timeout}), or when a
+new registration replaces it. The 5.0~s default comes from beat gaps measured across the two
+laptops on the college Wi-Fi (largest 2406~ms, one session). A dead epoch is never revived. The
+supervisor starts a new worker, which registers and gets a higher epoch from one counter, and the
+neighbour stage gets a route update.
+
+A death bumps the attempt of every request in the table, including idle requests that hold KV.
+Each request then resends its original messages under the new attempt with the replay flag: the
+prompt at \code{start\_pos} 0, then one single-token message per token already sent. The gateway
+compares each replayed token with its history and does not send it again. A refused replay waits
+0.05~s, doubled up to 1~s, times a random factor of 1 to 1.5, never past the deadline. A request
+that lives through 3 stage deaths fails with \code{UNAVAILABLE}. Fig.~\ref{fig:recovery} shows the
+whole path, including a late output from the old epoch.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.62\textwidth]{recovery_sequence.pdf}
+\caption{Recovery of Stage~1: detection, epoch bump, respawn, registration, replay, and a late
+output of the resumed old process dropped as stale.}
+\label{fig:recovery}
+\end{figure*}
+
+\subsection{Deadlines and backpressure}
+
+Only the gateway judges a request's deadline, on its own monotonic clock, and a waiting request
+checks it at least every 0.05~s. The gateway runs at most 14 requests at once. The admission queue
+holds 8 requests, and a full queue refuses at once with \code{RESOURCE\_EXHAUSTED}. Eight credits
+bound the steps in flight, and each stage inbox holds 16 messages per stream, so a full inbox slows
+the sender through gRPC flow control. KV admission reserves each request's maximum KV on Stage~0
+against a KV budget derived from Host~B's 0.7~GiB worker budget (254.2~MiB at $k = 15$,
+computed).
+
+Every failure-handling claim has an automated test that injects the fault (kill, suspend and
+resume, slow step, lost or delayed hop message, both stages killed together). The fault suite
+passed on Host~B with 129 tests passed and 1 skipped; Host~A passed 102, on an earlier test set.
+
+\section{Experimental setup}
+
+The two laptops are those of Section~II-A. Host~A has 12 physical cores and Host~B 6. Host~B's
+worker has a budget of 0.7~GiB peak RSS for the whole worker process; with other programs closed
+its available memory had a minimum of 1.28~GiB (60 samples). Each stage used 6 threads. Both
+hosts run the same PyTorch version from one lockfile.
+
+Both laptops used the college Wi-Fi, plugged in. One probe from Host~A to Stage~0 gave a median
+round trip of 17.36~ms and a p95 of 69.44~ms. Host~B's launchers measured medians of 10.56 to
+46.81~ms to the gateway and 12.16 to 62.29~ms to Stage~1 over 16 launches. All latencies are taken
+at the gateway on one clock.
+
+The run discipline was to close other programs and keep both laptops on the charger. On Host~B
+this was not fully kept: the editor stayed open for the whole session, and Edge (about 263~MiB)
+and Chrome (about 680~MiB) were open when sampled. Host~B had 0.57~GiB available at the start of
+the X2 pipeline launch. Chrome and Edge were closed before the second X9 memory record. The X2,
+X4, X7 and X9 timings carry this condition.
+
+\section{Results}
+
+\subsection{X1a and X1b: equality and agreement}
+
+On each host, the split against one process at splits 1, 7, 15, 22 and 29 (50 prompts of 128
+tokens, 16 new tokens) gave 250 of 250 exact token matches and a maximum logit difference of 0.0
+over the full vocabulary. This is bit-exact equality, on one host, fp32, batch 1.
+
+Across the laptops (split 15, 50 prompts, 800 tokens), 50 of 50 prompts and 800 of 800 tokens
+agreed with each host's reference, with a maximum logit difference of 6.29e-05 against Host~A and
+3.05e-05 against Host~B, and 0 failed requests. Host~A is arm64 and Host~B is x86-64, so the low
+bits of the logits differ, and we claim agreement here, never bit-exact equality.
+
+\subsection{X2: throughput against concurrency}
+
+Fig.~\ref{fig:x2} compares the pipeline with one process on Host~A, round robin without batching
+(32 requests per cell, 64 new tokens, prompts of 128 tokens, 5 repeats). The pipeline rises from
+11.6 tokens/s at concurrency 1 to 28.9 at 8, 2.5 times, and is slower than one process at every
+concurrency. Each token crosses the Wi-Fi twice at a 17~ms median round trip, while compute per
+token is a few milliseconds for a 135M model. Pipeline TTFT p95 (mean of the repeats) went from
+1446~ms at concurrency 1 to 31111~ms at 16. Ordering violations were 0 in every run.
+
+One concurrency 16 cell lost 14 of 32 requests when the Stage~0 to Stage~1 stream stalled past
+the 8~s keepalive; no stage was declared dead. The concurrency 16 point includes that cell; its
+rerun completed 32 of 32 at 29.3 tokens/s. One process on Host~B ran at 15.0 tokens/s at
+concurrency 1, but its peak RSS (985.2~MiB at load, 797.4~MiB while serving) is above the
+716.8~MiB budget, while the split Stage~0 served at about 417~MiB.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=5.0cm,
+  xmode=log, log basis x=2,
+  xtick={1,2,4,8,16}, xticklabels={1,2,4,8,16},
+  xlabel={Concurrency}, ylabel={Tokens/s},
+  ymin=0, ymax=95,
+  legend style={font=\footnotesize, at={(0.98,0.55)}, anchor=east},
+  tick label style={font=\footnotesize}, label style={font=\footnotesize},
+  grid=major, grid style={gray!25}]
+\addplot+[mark=*, error bars/.cd, y dir=both, y explicit]
+  coordinates {(1,11.6) +- (0,1.2) (2,20.0) +- (0,3.6) (4,25.6) +- (0,4.7)
+               (8,28.9) +- (0,3.3) (16,27.6) +- (0,6.4)};
+\addlegendentry{Pipeline, two laptops}
+\addplot+[mark=square*, error bars/.cd, y dir=both, y explicit]
+  coordinates {(1,79.7) +- (0,3.3) (2,81.3) +- (0,2.2) (4,81.1) +- (0,1.4)
+               (8,81.4) +- (0,1.6) (16,81.0) +- (0,1.4)};
+\addlegendentry{One process, Host A}
+\end{axis}
+\end{tikzpicture}
+\caption{X2 throughput, mean and standard deviation of 5 repeats.}
+\label{fig:x2}
+\end{figure}
+
+\subsection{X3: bytes per hop}
+
+The expected activation payload on the Stage~0 to Stage~1 hop is $576 \times 4 = 2304$~B per
+position, with at most 128~B of overhead per message. Table~\ref{tab:x3} shows the measurement,
+5 requests of 128 new tokens per length. Every length passed. The gateway to Stage~0 prefill
+message grows with the prompt, since it carries the token ids; every other hop stays at 26 to
+51~B per message.
+
+\begin{table}[!t]
+\caption{X3: bytes per hop}
+\label{tab:x3}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}rYYY@{}}
+\hline
+Length & Prefill B per position & Overhead per message, prefill and decode & Gateway to Stage 0 prefill message \\
+\hline
+16  & 2307.00 & 48.0 B, 50.1 B & 59.4 B \\
+128 & 2304.39 & 50.0 B, 51.0 B & 283.2 B \\
+512 & 2304.10 & 50.0 B, 51.0 B & 1037.0 B \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{X4: latency against injected hop delay}
+
+The gateway injected a delay $d$ of 0, 1, 5, 20 and 50~ms on each hop (5 repeats, 16 requests
+per cell, 32 new tokens, 50 cells, 0 failed requests). At concurrency 1 two hops are delayed, so
+the expected slope of TPOT against $d$ is 2.0. Fig.~\ref{fig:x4} shows the means. Ordinary least
+squares over 25 cells per fit gave:
+\begin{itemize}
+\item concurrency 1, against nominal $d$: slope 2.268, 95\% CI 2.064 to 2.472. This checked fit
+does not hold 2.0, because the real hold per message was longer than $d$ (54.7~ms at $d = 50$).
+\item concurrency 1, against the achieved hold: slope 2.086, CI 1.920 to 2.252, which holds 2.0.
+\item concurrency 4, against nominal $d$: slope 1.492, CI 1.147 to 1.838. Pipelining hides part
+of the delay, as expected; this fit was reported, not checked.
+\end{itemize}
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=5.0cm,
+  xlabel={Injected delay per hop $d$ (ms)}, ylabel={TPOT (ms)},
+  xmin=-2, xmax=52, ymin=0, ymax=240,
+  legend columns=2,
+  legend style={font=\footnotesize, at={(0.5,-0.32)}, anchor=north},
+  tick label style={font=\footnotesize}, label style={font=\footnotesize},
+  grid=major, grid style={gray!25}]
+\addplot+[mark=*, only marks, error bars/.cd, y dir=both, y explicit]
+  coordinates {(0,69.1) +- (0,3.2) (1,75.0) +- (0,8.1) (5,89.6) +- (0,5.8)
+               (20,128.2) +- (0,10.6) (50,184.8) +- (0,10.8)};
+\addlegendentry{Concurrency 1}
+\addplot+[mark=square*, only marks, error bars/.cd, y dir=both, y explicit]
+  coordinates {(0,134.8) +- (0,12.4) (1,136.7) +- (0,22.1) (5,144.7) +- (0,16.5)
+               (20,148.1) +- (0,6.1) (50,212.5) +- (0,11.8)};
+\addlegendentry{Concurrency 4}
+\addplot[black, dashed, domain=0:50] {74.9 + 2.268*x};
+\addlegendentry{Fit, slope 2.268}
+\addplot[black, dotted, domain=0:50] {132.7 + 1.492*x};
+\addlegendentry{Fit, slope 1.492}
+\end{axis}
+\end{tikzpicture}
+\caption{X4 TPOT against nominal delay, mean and standard deviation of 5 repeats, with the OLS
+fits against $d$.}
+\label{fig:x4}
+\end{figure}
+
+\subsection{X5: crash recovery}
+
+With 4 requests in flight and 64 new tokens, the fault injector killed one stage at token 20,
+5 repeats per stage. All 5 repeats passed for each stage: every request finished with the
+fault-free tokens, with 0 duplicate tokens and 0 divergences. The Stage~0 runs discarded 3
+stale-attempt results. Table~\ref{tab:x5} splits recovery time into four parts and gives the
+total as recorded. Stage~0's respawn is longer because Host~B's supervisor takes about 3.9~s to
+start a new worker.
+
+\begin{table}[!t]
+\caption{X5: recovery time in ms, mean of 5 (range)}
+\label{tab:x5}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}lYY@{}}
+\hline
+ & Stage 1 killed (Host A) & Stage 0 killed (Host B) \\
+\hline
+Detection path & \code{stream\_break} & \code{stream\_break} \\
+Detection & 328 (127 to 495) & 323 (60 to 471) \\
+Respawn & 674 (570 to 774) & 4059 (3848 to 4497) \\
+Weight load & 80 & 122 \\
+Replay prefill & 1252 & 1204 \\
+Total & 5587 (5255 to 5848) & 9186 (8936 to 9498) \\
+Repeats passed & 5 of 5 & 5 of 5 \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{X6: stale outputs after a suspend}
+
+X6 suspends a stage past the heartbeat timeout, lets a standby replace it, then resumes the old
+process. It ran on Stage~1 only, since on Stage~0 it would hold two Stage~0 workers on Host~B
+(about 1.4~GiB). Detection was by \code{heartbeat\_timeout} at 5034~ms mean; the stage was held
+6.74~s mean and total recovery was 10851~ms mean.
+
+4 of 5 repeats passed, after 15 attempts. In each passing repeat the resumed old Stage~1 sent 1
+late output, the gateway discarded it as \code{stale\_attempt}, and the client got each step once.
+10 attempts were replaced and repeat 4 still failed when the extra attempts ran out. Every failed
+attempt failed the same way: Stage~1 was suspended with no step in hand, so it had nothing late to
+send and the rejection could not be shown. Recovery was correct in all 15 attempts. A first run
+without extra attempts failed 5 of 5 for the same reason. The criterion is not measured on
+Stage~0.
+
+\subsection{X7: overload with bounds on and off}
+
+The capacity measured with queue 8 and credits 8 was 0.807 requests/s; the runner was given
+1.61 requests/s, twice that, and the run records give the offered rate as 1.78 requests/s. Each
+setting sent 120 requests of 32 new tokens and ran once on a freshly started system
+(Table~\ref{tab:x7}). With the bound on, the queue never passed 8 and the steps in flight never
+passed the credits; extra requests were refused at once with \code{RESOURCE\_EXHAUSTED}. At
+credits 8 the completed requests had about half the p99 of the bound-off run (32.1~s against
+71.1~s), with 56 of 120 refused. With the bound off every request was accepted and the queue grew
+to 58. Fewer credits lowered throughput. Deadline failures were 0, and Stage~0 stayed at about
+518~MiB against the 716.8~MiB budget in every setting.
+
+\begin{table}[!t]
+\caption{X7: one run per setting, 120 requests; latencies of completed requests}
+\label{tab:x7}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\columnwidth}{@{}llrrrYr@{}}
+\hline
+Queue & Credits & Done & Refused & Req/s & e2e p99 ms & Queue peak \\
+\hline
+8   & 1 & 37  & 83 & 0.40 & 62783.62 & 8 \\
+8   & 2 & 52  & 68 & 0.64 & 40498.60 & 8 \\
+8   & 4 & 59  & 61 & 0.70 & 35677.14 & 8 \\
+8   & 8 & 64  & 56 & 0.81 & 32126.76 & 8 \\
+off & 8 & 120 & 0  & 0.90 & 71115.61 & 58 \\
+\hline
+\end{tabularx}
+\end{table}
+
+\subsection{X9: capacity-aware split}
+
+A function chooses $k$ from each host's measured free memory and per-layer speed. From probes on
+both hosts it chose $k = 4$ against the even split 15, and the sweep ran $K = 15, 11, 8, 4$ with a
+fresh deployment per $K$ (5 repeats). The chosen $k$ lies outside the probed layer counts, so it
+is extrapolated on both hosts. The memory rule allowed only $k = 1$ to 4, since it used a stricter budget
+derived from Host~B's free memory (873.5~MiB available minimum less 512~MiB headroom), and the
+speed rule alone also picks $k = 4$, so the choice was not forced below the even split by memory.
+
+At $K = 15$ Host~B's stage is the slower one (29.74~ms per step against 11.04~ms on Host~A at
+concurrency 1), so moving layers to Host~A raises throughput (Fig.~\ref{fig:x9}). At concurrency 4
+it rises from 28.61 tokens/s at $K = 15$ to 45.60 at $K = 8$ and 45.09 at $K = 4$, whose cells
+spread from 25.90 to 55.05. At concurrency 1, $K = 4$ gave 16.28 against 18.00 at $K = 8$. At
+$K = 4$ the stages are close (8.55 and 10.08~ms per step at concurrency 4), so the gain stops.
+Host~B's worker peak fell from 518.7~MiB to 294.5~MiB, within the 716.8~MiB budget at every $K$,
+with 0 disk faults in the measured cells.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=5.0cm,
+  xlabel={Split point $K$ (layers on Stage 0)}, ylabel={Tokens/s},
+  xtick={4,8,11,15}, xmin=3, xmax=16, ymin=0, ymax=62,
+  legend style={font=\footnotesize, at={(0.98,0.98)}, anchor=north east},
+  tick label style={font=\footnotesize}, label style={font=\footnotesize},
+  grid=major, grid style={gray!25}]
+\addplot+[mark=*, error bars/.cd, y dir=both, y explicit]
+  coordinates {(4,16.28) +- (0,1.19) (8,18.00) +- (0,0.66)
+               (11,16.86) +- (0,1.09) (15,14.78) +- (0,0.61)};
+\addlegendentry{Concurrency 1}
+\addplot+[mark=square*, error bars/.cd, y dir=both, y explicit]
+  coordinates {(4,45.09) +- (0,11.43) (8,45.60) +- (0,3.85)
+               (11,37.78) +- (0,2.00) (15,28.61) +- (0,1.45)};
+\addlegendentry{Concurrency 4}
+\end{axis}
+\end{tikzpicture}
+\caption{X9 throughput against split point, mean and standard deviation of 5 repeats. $K = 15$ is
+the even split; $K = 4$ is the chosen one.}
+\label{fig:x9}
+\end{figure}
+
+\section{Limitations}
+
+\begin{itemize}
+\item Micro-batching, an optional clause, is not built, so the batched single process, which
+could beat the pipeline, is not measured.
+\item The gateway is a single point of failure. It holds the token history, the request table
+and the epochs, with no durable log; only workers are restarted.
+\item Computation is at least once: a replay recomputes the prompt and every token already sent.
+Partial replay was decided against.
+\item All timed results come from one session on shared Wi-Fi, with Host~B not fully clean
+(Section~IV). X7 ran once per setting, X6 ran on Stage~1 only, and the X9 choice is extrapolated.
+\item The 5.0~s heartbeat timeout fits this network only; another network needs its own
+measurement. A broken heartbeat stream counts as a death even if the process is fine, so a
+network blip costs a respawn and a weight reload.
+\item No port has authentication. The Windows firewall limits the Stage~0 and supervisor ports to
+the other laptop's address; the Mac's ports are open to the Wi-Fi.
+\item Only SmolLM2-135M is presented. Qwen3-0.6B is pinned and tested, but its Stage~0 weights
+alone (840.1~MiB) exceed Host~B's budget.
+\end{itemize}
+
+\section{Conclusion}
+
+The two-stage pipeline gives the same tokens as one process on each host and agrees across the
+two laptops on 800 of 800 tokens. It keeps per-request order, rebuilds KV state by replay after a
+stage is killed, and drops late outputs of an old epoch, so the client sees each step once. The
+admission bound held the queue at 8 under overload. On a 135M model over Wi-Fi the pipeline is
+slower than one process. Its throughput rises 2.5 times from concurrency 1 to 8, and moving
+layers to the faster host raised it at concurrency 4 from
+28.6 tokens/s to 45.6 at $k = 8$ and 45.1 at $k = 4$.
+
+\section*{Contribution}
+
+Ownership follows the requirements document. Abhinav Borah (Host~A) owns the gateway, failure
+detection, metrics and the launcher, and experiments X2, X4, X5, X6 and X7. \memberBname{}
+(Host~B) owns the model and reference, the stage worker and KV store, the supervisor and the fault
+injector, and experiments X1a, X1b, X3 and X9. Each cross-test was written by the member who did
+not build the component under test. Several modules have commits from both members.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
