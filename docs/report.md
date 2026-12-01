@@ -1,6 +1,6 @@
 # Pipeline-parallel LLM inference with fault recovery: final report
 
-Status: draft. Results from the two-laptop session of 2026-12-01 (`main` 73ddae9) are filled for every experiment of the session: X1a, X1b, X2, X3, X4, X5, X6, X7 and X9. X8 is not built (#40). Skeleton drafted 2026-11-27 at commit df83e19. Every section is drafted from what is already true on `main`. Result cells hold only results posted on closed issues; every other cell says "pending (#N)" with the issue that will produce it. The members rewrite their own sections (author line under each heading) and fill the results from the runs (#62).
+Status: final, 2026-12-01, source tree at commit 7ee765c. Results from the two-laptop session of 2026-12-01 (`main` 73ddae9) are filled for every experiment of the session: X1a, X1b, X2, X3, X4, X5, X6, X7 and X9. X8 is not built (#40). The IEEE version of this report is `docs/final-report/final-report.pdf`.
 
 Rules for every number in this report:
 
@@ -57,7 +57,7 @@ These are stated before the results, because they shape how the results read.
 Also:
 
 - **Host B memory is tight.** The worker budget is 0.7 GiB peak RSS. The clean measurement of available memory gave a minimum of 1.28 GiB (2026-11-03, 60 samples); a reading with other programs open gave a minimum of 0.73 GiB (2026-11-07). Memory pressure and paging on Host B were reported during the first runs on the college Wi-Fi (#60, #124), so runs need other programs closed.
-- **The network is shared Wi-Fi.** The first college Wi-Fi probes on 2026-11-26 had p95 round trips from 16 to 120 ms, with both laptops on battery (section 8.3). Later probes the same day were higher (p95 up to 179 ms, not yet on a closed issue). #123 requires a plugged-in rerun before timed runs; Host A's side was run (not yet on a closed issue) and Host B's is pending (#62).
+- **The network is shared Wi-Fi.** The first college Wi-Fi probes on 2026-11-26 had p95 round trips from 16 to 120 ms, with both laptops on battery (section 8.3). Later probes the same day were higher (p95 up to 179 ms, not yet on a closed issue). #123 requires a plugged-in rerun before timed runs; on 2026-12-01 both laptops were plugged in, one Host A probe gave a median of 17.36 ms (p95 69.44 ms) and Host B's launcher probes gave medians of 10.56 to 62.29 ms (section 8.3).
 - **Failure detection is tuned for one network.** The heartbeat timeout default of 5.0 s was set from beat gaps measured across both laptops on the college Wi-Fi (largest 2406 ms, #124, one session); the same session had one stall of 8 s or more on the Stage 0 to Stage 1 stream, so a stall that long can happen, and another network needs its own measurement. A stage whose heartbeat stream breaks is treated as dead even if the process is fine, so a network blip costs a respawn and a weight reload.
 - **No authentication.** No port has authentication. The Windows firewall rule limits the Stage 0 and supervisor ports to the other laptop's address; the ports on the Mac are open to the Wi-Fi.
 - **One model presented.** All presented runs use SmolLM2-135M (#61). Qwen3-0.6B is pinned and its forward pass is tested, but its Stage 0 weights alone (840.1 MiB, computed from the checkpoint's tensor shapes) exceed the Host B budget.
@@ -198,13 +198,13 @@ Author: joint.
 
 Author: joint. Member A is GitHub `abhinavborah` (Host A, macOS). Member B is GitHub `murthymetta2002` (Host B, Windows).
 
-The table puts the owner named in `docs/brd.md` beside the git authors of each module, so it can be checked against history. Commit counts are at commit df83e19, without merge commits, and grow as work lands. Regenerate them with:
+The table puts the owner named in `docs/brd.md` beside the git authors of each module, so it can be checked against history. Commit counts are at commit 7ee765c, the last change to `src/` before submission (2026-12-01), without merge commits. Regenerate them with:
 
 ```
 git log --no-merges --format=%an -- src/pllm/<module>.py | sort | uniq -c
 ```
 
-A row marked "differs" is one where the BRD owner and the git authors disagree. Both members settle each one, by changing the BRD owner or this table, before submission.
+A row marked "differs" is one where the BRD owner and the git authors disagree. The rule for every such row (proposed by Member A on 2026-12-01): the BRD owner stays as planned, and the git authors beside it record who wrote the module. `gateway.py` stays shared.
 
 | Module | BRD owner | Commits by A | Commits by B | Match |
 |---|---|---|---|---|
@@ -222,7 +222,7 @@ A row marked "differs" is one where the BRD owner and the git authors disagree. 
 | `control.py` | A (R4.4), B (R3.3) | 3 | 2 | shared |
 | `gateway.py` | A (R4.1 to R4.8, R6.4 to R6.12) | 17 | 15 | shared, differs in balance |
 | `client.py` | A (R4.1) | 0 | 1 | differs |
-| `detection.py` | A (R6.3) | 3 | 0 | matches |
+| `detection.py` | A (R6.3) | 4 | 0 | matches |
 | `beatgaps.py` | A (R6.3) | 1 | 0 | matches |
 | `supervisor.py` | B (R6.2) | 1 | 4 | matches |
 | `faults.py` | B (R6.1) | 4 | 3 | shared |
@@ -287,7 +287,7 @@ Both laptops on the college Wi-Fi; a phone hotspot is the fallback. No Ethernet 
 |---|---|---|---|
 | Phone hotspot | 2026-11-07 | median 8.67 to 9.26 ms, p95 10.35 to 13.04 ms | `pllm.netcheck probe`, run records on #7 |
 | College Wi-Fi | 2026-11-26 | median 8 to 13 ms, p95 16 to 120 ms | First probes of the day: `pllm.netcheck probe`, three runs each way, both laptops on battery, cause of the spread unknown (BRD K5; no run records named). The amendment on #123 gave the p95 low end as 24 ms; PR #132 corrected it to 16 ms, since 24 ms is the lowest Mac to Windows run and one Windows to Mac run read 16.01 ms. Later probes the same day were higher (p95 up to 179 ms, not yet on a closed issue) |
-| College Wi-Fi, plugged in | Host A side: 2026-11-26; Host B side: pending (#62) | Host A side: run, not yet on a closed issue; Host B side: pending (#62) | required before timed runs by #123 |
+| College Wi-Fi, plugged in | Host A side: 2026-11-26; Host B side: 2026-12-01 | Host A side: run, not on a closed issue; Host B side: launcher probes, see the next row | required before timed runs by #123 |
 | College Wi-Fi, plugged in, timed session | 2026-12-01 | Host A to Stage 0: median 17.36 ms, p95 69.44 ms (one probe). Host B launcher probes, 16 launches from 14:38 to 17:54 IST: median 10.56 to 46.81 ms to the gateway, 12.16 to 62.29 ms to Stage 1 | Host A: `pllm.netcheck probe`, stated with the X2 results (#58); the X1b, X3, X5, X6 and X9 runs pass `--rtt-ms 17.36`. Host B: the short round trip each launcher measures at start, kept in each launch record on Host B; rough |
 
 Each timed result states the round-trip spread of its session.
