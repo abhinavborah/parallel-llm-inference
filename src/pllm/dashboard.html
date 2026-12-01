@@ -18,6 +18,7 @@
   --bad: #b3241a; --bad-bg: #fce9e6; --bad-line: #e6aea7;
   --warn: #8a5200; --warn-bg: #fdf0d8; --warn-line: #e8c58a;
   --shadow: 0 1px 2px rgb(16 24 40 / 0.06), 0 1px 3px rgb(16 24 40 / 0.05);
+  --control-h: 44px;  /* one height for every field, button and segment in the Send panel */
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 }
@@ -165,16 +166,18 @@ section { margin-top: 22px; }
 /* ---------------------------------------------------------------- controls */
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: var(--shadow); padding: 16px 18px; }
-.controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 28px; align-items: end; }
+.controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px 28px; align-items: start; }
 .send { display: grid; grid-template-columns: minmax(0, 1fr) 7em; gap: 12px; align-items: end; }
 .field { display: grid; gap: 6px; min-width: 0; }
 label, .field-label { color: var(--muted); font-size: 14px; }
-input[type=text], input[type=number] { font: inherit; font-size: 17px; height: 44px; padding: 0 12px;
+input[type=text], input[type=number] { font: inherit; font-size: 17px; height: var(--control-h); padding: 0 12px;
   border-radius: 6px; border: 1px solid var(--line-strong); background: var(--panel);
   color: var(--ink); width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
 .actions { margin-top: 12px; grid-column: 1 / 2; }
 .batch { display: grid; gap: 6px; justify-items: start; }
-.batch .seg button { height: 44px; min-width: 44px; font-size: 16px; }
+/* the segment's own 1px border plus its buttons make the same outer height as a field */
+.batch .seg button { height: calc(var(--control-h) - 2px); min-width: 44px; font-size: 16px; }
+.controls .row button { height: var(--control-h); }
 .batch-note { font-size: 13.5px; color: var(--muted); max-width: 30ch; min-height: 1.4em; }
 .batch-note[data-tone="warn"] { color: var(--warn); }
 #message { min-height: 1.5em; margin: 10px 0 0; color: var(--muted); font-size: 15px; }
@@ -244,8 +247,8 @@ button.danger:hover:not(:disabled) { background: var(--bad-bg); border-color: va
 .ids { display: flex; flex-wrap: wrap; gap: 6px; }
 .ids span { font-family: var(--mono); font-size: 12.5px; padding: 1px 7px; border-radius: 4px;
   background: var(--bad-bg); color: var(--bad); }
-.n-field { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; }
-.n-field input[type=number] { width: 5.5em; height: 40px; font-size: 16px; }
+.n-field { display: inline-flex; align-items: center; gap: 8px; }
+.n-field input[type=number] { width: 5.5em; font-size: 16px; }
 #requests:empty { display: block; }
 #requests:empty::before { content: "No requests yet. Press Send and each answer streams here, token by token.";
   display: block; padding: 22px; border: 1px dashed var(--line-strong); border-radius: 10px;
