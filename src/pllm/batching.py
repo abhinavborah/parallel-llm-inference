@@ -11,8 +11,9 @@ one position, not part of a replay, with no hop delay hold. A prompt, a replay p
 replay step (any message with length above 1, or replay set) always runs alone at batch 1, so
 fault runs and recovery are never batched. After a batchable first message, collect() keeps
 taking batchable messages until it holds B or W ms have passed since the first; W = 0 takes
-only what is already waiting. The first message that is not batchable, or a second step of a
-request already in the batch, ends the batch and is handed back to run next, alone if it is
+only what is already waiting. The first message that is not batchable, a second step of a
+request already in the batch, or a step that would take the padded size past MAX_BATCH_CELLS
+ends the batch and is handed back to run next, alone if it is
 not batchable; batching then resumes with the message after it.
 
 With --batch-control the gateway reads "B W" from BATCH_FILE every faults.CONTROL_SECONDS
@@ -34,7 +35,13 @@ log = logging.getLogger("pllm.batching")
 
 METADATA_KEY = "pllm-batch"
 BATCH_FILE = config.REPO_ROOT / "runs" / "batch"
-MAX_BATCH = 64  # far above what X8 uses; a bad value cannot make a stage allocate without bound
+# Above the gateway's 14 running requests (one step in flight each), which bound B in
+# practice; a larger value from a bad peer is refused, so a stage cannot allocate without bound.
+MAX_BATCH = 16
+# Attention pads every row of a batch to the longest, so the padded size is B x (the highest
+# position + 1). A step that would take it past this many cells starts the next batch
+# instead, which bounds a batch's extra memory whatever the context length.
+MAX_BATCH_CELLS = 8192
 
 
 def check(max_batch: int, window_ms: float) -> tuple[int, float]:
@@ -84,7 +91,7 @@ def collect(first, inbox: queue.Queue, max_batch: int, window_ms: float):
     batch = [first]
     if max_batch <= 1 or not batchable(first):
         return batch, None
-    rids = {first[0].rid}
+    rids, width = {first[0].rid}, first[0].start_pos + 1
     until = time.monotonic() + window_ms / 1000
     while len(batch) < max_batch:
         left = until - time.monotonic()
@@ -92,10 +99,12 @@ def collect(first, inbox: queue.Queue, max_batch: int, window_ms: float):
             item = inbox.get(timeout=left) if left > 0 else inbox.get_nowait()
         except queue.Empty:
             break
-        if not batchable(item) or item[0].rid in rids:
+        wider = max(width, item[0].start_pos + 1) if batchable(item) else width
+        if not batchable(item) or item[0].rid in rids or (len(batch) + 1) * wider > MAX_BATCH_CELLS:
             return batch, item
         batch.append(item)
         rids.add(item[0].rid)
+        width = wider
     return batch, None
 
 

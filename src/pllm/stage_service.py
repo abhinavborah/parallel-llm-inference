@@ -490,6 +490,8 @@ class StageServicer(protocol_pb2_grpc.StageServicer):
         except Exception as err:
             for i, _, cache in run:  # every cache in the call may be half written
                 self.store.free_cache(items[i][0].rid, cache)
+            if isinstance(err, (ValueError, IndexError)):  # a bad input, as in _handle
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(err))
             log.exception("a batch of %d steps failed", len(run))
             context.abort(grpc.StatusCode.INTERNAL, f"stage failed: {type(err).__name__}")
         for row, (i, _, _) in enumerate(run):

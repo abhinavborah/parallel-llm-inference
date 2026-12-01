@@ -11,18 +11,26 @@ import types
 import pytest
 import torch
 from test_concurrency import JOBS, LAYERS, K, reference, run_together
-from test_gateway import System
+from test_detection import start_replacement
+from test_gateway import IDS, System
+from test_heartbeat import Beating
 from test_model import tiny_reference
+from test_replay import replace, take
 
 from pllm import batching, faults
 from pllm.model import Model
+from pllm.proto import protocol_pb2
 from pllm.split import Stage
+from pllm.stage_service import StageServicer
+from pllm.worker import StageWorker, WorkerConfig
 
 ATOL = 1e-4
 
 
-def item(rid, length=1, replay=False, release=None, step=1):
-    request = types.SimpleNamespace(rid=rid, length=length, replay=replay, step=step)
+def item(rid, length=1, replay=False, release=None, step=1, start_pos=10):
+    request = types.SimpleNamespace(
+        rid=rid, length=length, replay=replay, step=step, start_pos=start_pos
+    )
     return (request, None, None, 0.0, release)
 
 
@@ -131,6 +139,17 @@ def test_replays_held_messages_and_the_stream_end_are_never_batched(other):
     assert batching.collect(other, box, 8, 0.0) == ([other], None)
 
 
+def test_a_step_that_would_pad_the_batch_past_the_cell_cap_starts_the_next_one():
+    """Rows pad to the longest, so one long request would make every row that long."""
+    wide = batching.MAX_BATCH_CELLS // 2  # two rows at this width fill the cap exactly
+    box = inbox_of(item("b", start_pos=wide - 1), item("c", start_pos=5), item("d", start_pos=5))
+    batch, pending = batching.collect(item("a", start_pos=5), box, 8, 0.0)
+    assert rids(batch) == ["a", "b"] and rids([pending]) == ["c"]
+    box = inbox_of(item("b", start_pos=wide))  # one more position: over the cap
+    batch, pending = batching.collect(item("a", start_pos=5), box, 8, 0.0)
+    assert rids(batch) == ["a"] and rids([pending]) == ["b"]
+
+
 def test_a_second_step_of_a_request_in_the_batch_ends_it():
     box = inbox_of(item("a", step=2))
     batch, pending = batching.collect(item("a"), box, 8, 0.0)
@@ -224,3 +243,115 @@ def test_batched_requests_agree_with_batch_one_and_prefills_run_alone(chain, tmp
     assert sorted(n for kind, n in calls0 if kind == "alone" and n > 1) == prompts
     assert chain.servicer0.order_violations == chain.servicer1.order_violations == 0
     assert not chain.gateway.requests
+
+
+# -------------------------------------------------------------- faults inside a batch
+
+
+class Aborted(Exception):
+    pass
+
+
+class Context:
+    def abort(self, code, details):
+        raise Aborted(code)
+
+
+def step(rid, start_pos, token, attempt=1, target_epoch=0, length=1, ids=None):
+    return protocol_pb2.StepRequest(
+        rid=rid,
+        attempt=attempt,
+        step=1 if length == 1 else 0,
+        start_pos=start_pos,
+        length=length,
+        target_epoch=target_epoch,
+        tokens=protocol_pb2.TokenIds(ids=ids or [token]),
+    )
+
+
+@pytest.fixture
+def stage0(tmp_path):
+    """A first stage's servicer with three prompts cached, handled directly."""
+    tiny_reference(tmp_path, layers=LAYERS)
+    worker = StageWorker(WorkerConfig(tmp_path, 0, K))
+    servicer = StageServicer(worker, next_address="127.0.0.1:9")
+    for rid in ("a", "b", "c", "d"):
+        servicer._handle(step(rid, 0, 0, length=3, ids=[5, 9, 100]), Context(), 0)
+    yield servicer
+    servicer.close()
+
+
+def test_a_refused_step_in_a_batch_is_nacked_and_the_others_run_in_order(stage0, tmp_path):
+    """One wrong epoch, one GAP and one freed attempt in the same call as a good step: each
+    is refused on its own, and the good one gives what it gives alone."""
+    stage0.free(protocol_pb2.Free(rid="d", attempt=1))
+    items = [
+        (step("a", 3, 7), None),
+        (step("b", 3, 7, target_epoch=5), None),  # WRONG_EPOCH
+        (step("c", 9, 7), None),  # GAP: the cache ends at 3
+        (step("d", 3, 7), None),  # STALE_ATTEMPT: attempt 1 was freed
+    ]
+    outs = stage0._handle_batch(items, Context(), 0)
+    assert outs[1:] == [None, None, None]
+    reasons = []
+    while not stage0.nacks.empty():
+        reasons.append(stage0.nacks.get().reason)
+    assert reasons == ["WRONG_EPOCH", "GAP", "STALE_ATTEMPT"]
+    alone = StageServicer(StageWorker(WorkerConfig(tmp_path, 0, K)), next_address="127.0.0.1:9")
+    alone._handle(step("a", 0, 0, length=3, ids=[5, 9, 100]), Context(), 0)
+    want = alone._handle(step("a", 3, 7), Context(), 0)
+    alone.close()
+    assert outs[0].rid == "a" and outs[0].start_pos == 3
+    got = torch.frombuffer(bytearray(outs[0].activations.data), dtype=torch.float32)
+    ref = torch.frombuffer(bytearray(want.activations.data), dtype=torch.float32)
+    assert torch.allclose(got, ref, atol=ATOL)
+
+
+@pytest.mark.parametrize(
+    "error, code", [(ValueError("bad"), "INVALID_ARGUMENT"), (RuntimeError("boom"), "INTERNAL")]
+)
+def test_a_failed_batch_call_frees_every_cache_in_it_and_ends_the_stream(stage0, error, code):
+    def fail(*_):
+        raise error
+
+    stage0.worker.step_batch = fail
+    with pytest.raises(Aborted) as aborted:
+        stage0._handle_batch([(step("a", 3, 7), None), (step("b", 3, 7), None)], Context(), 0)
+    assert aborted.value.args[0].name == code
+    assert "a" not in stage0.store and "b" not in stage0.store
+    assert "c" in stage0.store  # not in the call, kept
+
+
+@pytest.mark.fault
+def test_with_batching_on_a_stage_kill_replays_alone_and_tokens_match(tmp_path):
+    """Stage 1 dies while three requests decode in batches; the replay's messages never
+    share a model call, and every request finishes with the batch 1 tokens."""
+    tiny_reference(tmp_path, layers=LAYERS)
+    run = Beating(tmp_path, K, interval=0.05, delay1=0.05)
+    try:
+        run.gateway.batch = (4, 2.0)
+        expected = reference(tmp_path, IDS, 8)
+        batched = []
+        real = run.servicer0._handle_batch
+
+        def spy(items, context, next_epoch):
+            if len(items) > 1:
+                batched.extend((r.replay, r.length) for r, _ in items)
+            return real(items, context, next_epoch)
+
+        run.servicer0._handle_batch = spy  # Stage 0 survives and sees the replay
+        streams = [run.call(max_tokens=8) for _ in range(3)]
+        got = [take(stream, 3) for stream in streams]
+        replace(run, 1)
+        servicer, _ = start_replacement(run, 1)
+        run.wait_routes(servicer1=servicer)
+        for stream, tokens in zip(streams, got, strict=True):
+            tokens += list(stream)
+            assert [t.token for t in tokens] == [token for token, _ in expected]
+            tops = [top for _, top in expected]
+            assert [t.top_logit for t in tokens] == pytest.approx(tops, abs=ATOL)
+            assert [t.step for t in tokens] == list(range(8))
+        assert batched and all(not replay and length == 1 for replay, length in batched)
+        assert run.gateway.replays >= 1 and run.gateway.divergences == 0
+    finally:
+        run.close()

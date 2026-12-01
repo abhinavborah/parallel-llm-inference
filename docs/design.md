@@ -390,8 +390,17 @@ setting, and acks in `runs/batch.gateway`. Host B starts once. `pllm.x8` sweeps 
 upper bound on Host A.
 
 Host B memory: no change at B = 1. A batch adds, per layer and only during the call, the
-padded keys and values, about 2 x B x heads x positions x head_dim x 4 bytes: for SmolLM2 at
-B = 8 and 160 positions about 6 MiB (estimate), inside the 0.7 GiB budget.
+zero-padded keys and values (key-value heads) and their copies expanded to the query heads,
+alive together: 2 x cells x head_dim x 4 bytes x (kv_heads + heads), where cells is B x (the
+highest position in the batch + 1). For SmolLM2 (3 and 9 heads, head_dim 64) that is 6,144
+bytes per cell: about 7.5 MiB at B = 8 and 160 positions (the X8 load). Padding follows the
+longest request, and the context allows 8192 positions, so without a bound B = 14 could pad to
+about 700 MiB. `pllm.batching` therefore caps a batch at MAX_BATCH_CELLS = 8192 cells (a step
+that would pass it starts the next batch) and B at 16: the worst case for SmolLM2 is 48 MiB,
+inside Stage 0's room under the 0.7 GiB budget (518.7 MiB lifetime peak at k = 15 in X9), so
+the budget stays 0.7 GiB. For Qwen3-0.6B (8 and 16 heads, head_dim 128) the same cap is
+192 MiB. These are estimates from the shapes, not measurements; Host B's memory was not
+sampled during X8.
 
 ```
 uv run python -m pllm.launch smollm2-135m --roles gateway stage1 --batch-control
