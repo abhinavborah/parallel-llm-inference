@@ -26,7 +26,7 @@ from test_gateway import IDS, PROMPT, WAIT, System, wait_for
 from test_heartbeat import Beating
 from test_model import tiny_reference
 
-from pllm import config, dashboard, gateway, supervisor
+from pllm import batching, config, dashboard, gateway, supervisor
 from pllm.dashboard import Dashboard, Hub, Rate
 from pllm.proto import protocol_pb2
 from pllm.reference import generate
@@ -151,7 +151,7 @@ def system(tmp_path):
     """make(**kwargs) -> (run, dash, supervisors); everything is closed afterwards."""
     made = []
 
-    def make(interval=0.1, **kwargs):
+    def make(interval=0.1, batch_file=None, **kwargs):
         if not (tmp_path / "config.json").exists():
             tiny_reference(tmp_path, layers=LAYERS)
         run = Beating(tmp_path, K, **kwargs)
@@ -159,7 +159,13 @@ def system(tmp_path):
         servers = {s: supervisor.serve_control(f, ("127.0.0.1", 0)) for s, f in fakes.items()}
         addresses = {s: f"127.0.0.1:{srv.server_address[1]}" for s, srv in servers.items()}
         dash = Dashboard(
-            run.gateway, run.address, addresses, ("127.0.0.1", 0), interval=interval, poll=0.1
+            run.gateway,
+            run.address,
+            addresses,
+            ("127.0.0.1", 0),
+            interval=interval,
+            poll=0.1,
+            batch_file=batch_file,
         ).start()
         made.append((run, dash, servers))
         return run, dash, fakes, servers
@@ -647,6 +653,65 @@ def test_a_fault_is_sent_to_the_supervisor_as_json(system, monkeypatch):
     assert posts == [("POST", f"http://{dash.supervisors[1]}/resume", "application/json")]
 
 
+# -------------------------------------------------------------- the micro-batch size
+
+
+def test_without_batch_control_the_size_cannot_be_set_and_nothing_is_written(system, monkeypatch):
+    run, dash, *_ = system()
+    writes = []
+    monkeypatch.setattr(dashboard.faults, "write_atomic", lambda *args: writes.append(args))
+    state = dash.state()
+    assert state["batch_control"] is False
+    assert state["batch"] == {"max_batch": 1, "window_ms": 0.0}
+    status, reply = post(dash, "/batch", {"max_batch": 4})
+    assert status == 409 and "--batch-control" in reply["error"]
+    assert writes == []
+
+
+def test_a_size_set_from_the_page_is_written_as_x8_writes_it_and_the_gateway_applies_it(
+    system, tmp_path
+):
+    control = tmp_path / "batch"
+    run, dash, *_ = system(batch_file=control)
+    run.gateway.batch = (1, 2.0)  # the window in use is kept
+    status, reply = post(dash, "/batch", {"max_batch": 4})
+    assert status == 202 and (reply["max_batch"], reply["window_ms"]) == (4, 2.0)
+    assert control.read_text(encoding="utf-8") == "4 2.0\n"
+    assert batching.read(control) == (4, 2.0)
+    assert dash.state()["batch"]["max_batch"] == 1  # what is in use, not what was asked
+
+    def apply(max_batch, window_ms):
+        run.gateway.batch = (max_batch, window_ms)
+
+    batching.BatchControl(apply, path=control).poll()  # what the gateway runs
+    events = Events(dash.port)
+    try:
+        state = events.next("state", lambda s: s["batch"]["max_batch"] == 4)
+    finally:
+        events.close()
+    assert state["batch_control"] is True
+    assert state["batch"] == {"max_batch": 4, "window_ms": 2.0}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"max_batch": 0},
+        {"max_batch": batching.MAX_BATCH + 1},
+        {"max_batch": "4"},
+        {"max_batch": True},
+        {"max_batch": 2.5},
+        {},
+    ],
+)
+def test_a_bad_batch_size_is_refused_and_nothing_is_written(system, tmp_path, body):
+    control = tmp_path / "batch"
+    run, dash, *_ = system(batch_file=control)
+    status, reply = post(dash, "/batch", body)
+    assert status == 400 and reply["ok"] is False
+    assert not control.exists()
+
+
 # -------------------------------------------------------------- who may drive it
 
 
@@ -781,6 +846,12 @@ def test_the_addresses_come_from_the_hosts_file(tmp_path, monkeypatch):
     try:
         assert dash.target == "127.0.0.1:50050"  # its own gateway, on loopback
         assert dash.supervisors == {0: "10.0.0.2:50061", 1: "10.0.0.1:50062"}
+        assert dash.batch_file is None  # the page sets no batch size unless asked to
+    finally:
+        dash.close()
+    dash = dashboard.from_config(types.SimpleNamespace(), ("127.0.0.1", 0), batch_control=True)
+    try:
+        assert dash.batch_file == batching.BATCH_FILE  # the file the gateway reads
     finally:
         dash.close()
     assert config.dashboard_endpoint(hosts).address == "127.0.0.1:50080"

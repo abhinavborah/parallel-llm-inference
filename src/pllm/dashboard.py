@@ -18,6 +18,11 @@ from the scripts that read the metrics files, never from this page.
                   the ids the events use.
 - POST /fault     {"stage": 0|1, "action": "kill"|"suspend"|"resume"}, passed to the
                   supervisor on that stage's laptop, which carries it out (R6.2).
+- POST /batch     {"max_batch": B}, the decode micro-batch size. It is written to the
+                  control file as pllm.x8 writes it, "B W" with W the window in use, and
+                  the gateway applies it within faults.CONTROL_SECONDS. Only when the
+                  gateway was started with --batch-control; else 409 and nothing is
+                  written. "state" carries batch_control and the setting in use.
 
 Duplicate tokens are counted on the streams this server relays: a token whose step does not
 go above the last one of its request. The gateway delivers each step once, so it stays 0.
@@ -45,7 +50,7 @@ from pathlib import Path
 import grpc
 import psutil
 
-from pllm import config
+from pllm import batching, config, faults
 from pllm.proto import protocol_pb2, protocol_pb2_grpc
 
 log = logging.getLogger("pllm.dashboard")
@@ -153,6 +158,8 @@ class Dashboard:
     gateway is the Gateway to describe; target the address of its Frontend, which requests
     from the page are sent to; supervisors maps a stage to the "host:port" of its
     supervisor; bind is the (host, port) to listen on, with port 0 for a free one.
+    batch_file is the micro-batch control file the gateway reads (--batch-control), or None
+    when it reads none, so the page cannot change the setting.
     """
 
     def __init__(
@@ -164,6 +171,7 @@ class Dashboard:
         interval: float = 1.0,
         poll: float = SUPERVISOR_POLL_S,
         clock=time.monotonic,
+        batch_file: Path | None = None,
     ):
         host = bind[0]
         if host in ("", "0.0.0.0", "::"):
@@ -176,6 +184,8 @@ class Dashboard:
         self.interval = interval
         self.poll = poll
         self.clock = clock
+        self.batch_file = batch_file
+        self._batch_lock = threading.Lock()  # the temporary file of write_atomic is per process
         self.hub = Hub()
         self.rate = Rate()
         self.duplicates = 0
@@ -231,8 +241,11 @@ class Dashboard:
             hosts = {key: dict(value) for key, value in self._hosts.items()}
             duplicates = self.duplicates
         hosts["gateway"] = {"free_ram_bytes": psutil.virtual_memory().available}
+        max_batch, window_ms = getattr(self.gateway, "batch", (1, 0.0))  # the setting in use
         return {
             **gateway,
+            "batch_control": self.batch_file is not None,
+            "batch": {"max_batch": max_batch, "window_ms": window_ms},
             "tokens_per_second": round(self.rate.sample(self.clock(), gateway["tokens_out"]), 2),
             "rejects": gateway["outcomes"].get("rejected", 0),
             "stale": sum(gateway["discards"].values()),
@@ -371,6 +384,25 @@ class Dashboard:
         )
         return code, body
 
+    def set_batch(self, max_batch: int) -> tuple[int, dict]:
+        """Ask the gateway for a micro-batch size, keeping the window in use; (HTTP status,
+        body). The state shows the new setting once the gateway has applied it."""
+        if self.batch_file is None:
+            error = "the gateway was not started with --batch-control"
+            return 409, {"ok": False, "error": error}
+        window_ms = getattr(self.gateway, "batch", (1, 0.0))[1]
+        try:
+            want = batching.check(max_batch, window_ms)
+        except ValueError as err:
+            return 400, {"ok": False, "error": str(err)}
+        try:
+            with self._batch_lock:
+                faults.write_atomic(self.batch_file, f"{want[0]} {want[1]!r}\n")  # as pllm.x8
+        except OSError as err:
+            log.warning("cannot write %s: %s", self.batch_file, err)
+            return 500, {"ok": False, "error": "the control file could not be written"}
+        return 202, {"ok": True, "max_batch": want[0], "window_ms": want[1]}
+
     # ------------------------------------------------------------------ HTTP
 
     def _handler(self):
@@ -439,7 +471,7 @@ class Dashboard:
                 raw = self.rfile.read(length)
                 if not self._allowed():
                     return
-                if self.path not in ("/generate", "/fault"):
+                if self.path not in ("/generate", "/fault", "/batch"):
                     self._json(404, {"ok": False, "error": f"no such path {self.path}"})
                     return
                 kind = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
@@ -455,8 +487,10 @@ class Dashboard:
                     return
                 if self.path == "/generate":
                     code, reply = self._generate(body)
-                else:
+                elif self.path == "/fault":
                     code, reply = self._fault(body)
+                else:
+                    code, reply = self._batch(body)
                 self._json(code, reply)
 
             def _drain(self, count: int) -> None:
@@ -484,6 +518,12 @@ class Dashboard:
                 if action not in FAULTS:
                     return 400, {"ok": False, "error": f"action must be one of {list(FAULTS)}"}
                 return dashboard.fault(stage, action)
+
+            def _batch(self, body: dict) -> tuple[int, dict]:
+                size = body.get("max_batch")
+                if type(size) is not int:  # true is an int to isinstance, so check the type
+                    return 400, {"ok": False, "error": "max_batch must be a whole number"}
+                return dashboard.set_batch(size)
 
             def _events(self) -> None:
                 box = dashboard.hub.subscribe()
@@ -524,8 +564,11 @@ class Dashboard:
         return Handler
 
 
-def from_config(gateway, bind: tuple[str, int] | None = None) -> Dashboard:
-    """The dashboard of a gateway, with its addresses read from the hosts file."""
+def from_config(
+    gateway, bind: tuple[str, int] | None = None, batch_control: bool = False
+) -> Dashboard:
+    """The dashboard of a gateway, with its addresses read from the hosts file. With
+    batch_control (the gateway's --batch-control) the page may set the micro-batch size."""
     hosts = config.load()
     endpoint = config.dashboard_endpoint()
     return Dashboard(
@@ -533,4 +576,5 @@ def from_config(gateway, bind: tuple[str, int] | None = None) -> Dashboard:
         f"127.0.0.1:{hosts.gateway.port}",
         {stage: config.supervisor_endpoint(stage).address for stage in (0, 1)},
         bind or (endpoint.host, endpoint.port),
+        batch_file=batching.BATCH_FILE if batch_control else None,
     )
