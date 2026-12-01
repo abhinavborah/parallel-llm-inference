@@ -78,7 +78,7 @@ We built a gateway, two stage workers, a supervisor per laptop and a fault injec
 with PyTorch~\cite{pytorch} and gRPC~\cite{grpc}. Every number below comes from a script and its run
 record; the timed results come from one two-laptop session on 2026-12-01. The split equals one process on each host
 and agrees with it across hosts. The pipeline is slower than one process at every concurrency
-we ran. Every repeat of a killed stage recovered with the fault-free tokens, and under twice the
+we ran. Every repeat of a killed stage recovered with the fault-free tokens, and at twice the
 measured capacity the admission queue never grew past 8 with the bound on.
 
 \section{System design}
@@ -200,7 +200,7 @@ Every failure-handling claim has an automated test that injects the fault (kill,
 resume, slow step, lost or delayed hop message, both stages killed together). The fault suite
 passed on Host~B with 129 tests passed and 1 skipped; Host~A passed 102, on an earlier test set.
 
-\section{Experimental setup}
+\section{Experimental setup}\label{sec:setup}
 
 The two laptops are those of Section~II-A. Host~A has 12 physical cores and Host~B 6. Host~B's
 worker has a budget of 0.7~GiB peak RSS for the whole worker process; with other programs closed
@@ -236,8 +236,8 @@ bits of the logits differ, and we claim agreement here, never bit-exact equality
 Fig.~\ref{fig:x2} compares the pipeline with one process on Host~A, round robin without batching
 (32 requests per cell, 64 new tokens, prompts of 128 tokens, 5 repeats). The pipeline rises from
 11.6 tokens/s at concurrency 1 to 28.9 at 8, 2.5 times, and is slower than one process at every
-concurrency. Each token crosses the Wi-Fi twice at a 17~ms median round trip, while compute per
-token is a few milliseconds for a 135M model. Pipeline TTFT p95 (mean of the repeats) went from
+concurrency. Each token crosses the Wi-Fi twice, at a round trip of about 10 to 60~ms (17~ms median in one
+Host~A probe, Section~\ref{sec:setup}), while compute per token is a few milliseconds for a 135M model. Pipeline TTFT p95 (mean of the repeats) went from
 1446~ms at concurrency 1 to 31111~ms at 16. Ordering violations were 0 in every run.
 
 One concurrency 16 cell lost 14 of 32 requests when the Stage~0 to Stage~1 stream stalled past
@@ -490,7 +490,8 @@ Ownership follows the requirements document. Abhinav Borah (Host~A) owns the gat
 detection, metrics and the launcher, and experiments X2, X4, X5, X6 and X7. \memberBname{}
 (Host~B) owns the model and reference, the stage worker and KV store, the supervisor and the fault
 injector, and experiments X1a, X1b, X3 and X9. Each cross-test was written by the member who did
-not build the component under test. Several modules have commits from both members.
+not build the component under test. Several modules have commits from both members: by commit
+author, the runners of X1b and X3 are Abhinav Borah's and those of X5, X6 and X7 are \memberBname's.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}
