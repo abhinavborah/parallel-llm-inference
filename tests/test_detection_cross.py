@@ -1,5 +1,5 @@
 """Cross-test of failure detection (R6.3, R6.4), written from the requirements and the
-README's Failure detection section by the member who did not build it.
+Failure detection section of docs/design.md by the member who did not build it.
 
 - A broken heartbeat stream declares the epoch dead, once, naming the path.
 - A stage whose stream stays open but stops beating is declared dead only after the

@@ -293,7 +293,7 @@ Each timed result states the round-trip spread of its session.
 
 ### 8.4 Run discipline
 
-Other programs closed, both laptops on the charger, the same power state for every run, Windows on the best performance power mode, available memory logged at the start of each run. The README "Session checklist" lists the steps.
+Other programs closed, both laptops on the charger, the same power state for every run, Windows on the best performance power mode, available memory logged at the start of each run. "Session checklist" in `docs/running.md` lists the steps.
 
 ## 9. Results
 
@@ -405,7 +405,7 @@ Author: joint. Each result comes from the script and command named beside it.
 | X6: stale outputs after a suspend | R7.13, R6.8 | `pllm.x6`, `pllm.standby` | `uv run python -m pllm.x6 smollm2-135m --stages 1 --metrics runs/<gateway>.metrics.jsonl --rtt-ms <ms>` | pending (#60) |
 | X7: overload with bounds on and off | R7.14 | `pllm.x7` | `uv run python -m pllm.x7 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --rate <requests per second>` | pending (#59) |
 | X8: micro-batching | R7.15 | none | none | optional, not built (#40) |
-| X9: capacity-aware split | R7.16, R8.6, R8.7 | `pllm.x9`, `pllm.capacity` | `uv run python -m pllm.x9 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --budget-mib 716.8 --rtt-ms <ms>` (after `probe` and `choose`, README "X9") | pending (#64) |
+| X9: capacity-aware split | R7.16, R8.6, R8.7 | `pllm.x9`, `pllm.capacity` | `uv run python -m pllm.x9 run smollm2-135m --metrics runs/<gateway>.metrics.jsonl --budget-mib 716.8 --rtt-ms <ms>` (after `probe` and `choose`, "X9" in `docs/experiments.md`) | pending (#64) |
 | Fault suite: every failure-handling claim has a test that injects the fault | R6.13 | tests marked `fault` | `uv run pytest -m fault -rs` | Host B: 129 passed, 1 skipped (needs 1.5 GiB of free memory), 0 failed, commit 86b3436. Host A: 102 passed, 0 skipped, commit not stated; PR #135 says this run came before the cross-tests were marked, and on #46 Member B noted it may be from an earlier commit. The two laptops ran different test sets; a Host A run at 86b3436 would give one set (#46) |
 | Recovery time in four parts (detection, respawn, weight load, replay prefill) | R6.12 | `recovery` lines in the metrics file, `pllm.report` | from the X5 runs | pending (#60) |
 
@@ -429,13 +429,13 @@ Fault suite claims and their tests:
 
 ## 12. How to run
 
-The README is the reference; this section only points to it.
+The README and the files under `docs/` are the reference; this section only points to them.
 
-- Install and test: README "Development" (`uv sync`, `uv run pytest`).
+- Install and test: README "Quick start" and "Development" (`uv sync`, `uv run pytest`).
 - Weights: README "Model weights" (`uv run python -m pllm.models smollm2-135m`).
-- Two-laptop session: README "Session checklist", then "Host checks" for the network probe, then "Starting the system".
-- Each experiment: the README section of that name (X1a, X1b, X2, X3, X4, X5 and X6, X7, X9).
-- Tables and plots: README "Report" (`uv run python -m pllm.report`).
+- Two-laptop session: `docs/running.md`, "Session checklist", then "Host checks" for the network probe, then "Starting the system".
+- Each experiment: the section of that name in `docs/experiments.md` (X1a, X1b, X2, X3, X4, X5 and X6, X7, X9).
+- Tables and plots: "Report" in `docs/experiments.md` (`uv run python -m pllm.report`).
 
 ## 13. Conclusion
 
