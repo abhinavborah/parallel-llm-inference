@@ -212,6 +212,7 @@ def test_the_page_is_served_with_a_content_security_policy_and_reaches_nothing_o
     page = body.decode()
     assert status == 200 and headers["Content-Type"].startswith("text/html")
     assert "<title>pllm dashboard</title>" in page and "__FLOOD__" not in page
+    assert "__MAX_COUNT__" not in page and f'max="{dashboard.MAX_COUNT}"' in page
     assert f"Flood ({dashboard.MODES['flood']})" in page
     assert "connect-src 'self'" in headers["Content-Security-Policy"]
     assert "default-src 'none'" in headers["Content-Security-Policy"]
@@ -460,6 +461,48 @@ def test_send_eight_at_once_gives_each_request_the_tokens_it_gives_alone(tmp_pat
     assert run.gateway.state()["outcomes"] == {"max_tokens": 8} and dash.duplicates == 0
 
 
+def test_send_n_starts_the_count_asked_for_and_each_gets_its_tokens(tmp_path, system):
+    run, dash, *_ = system()
+    want_tokens, _ = reference(tmp_path, 3)
+    events = Events(dash.port)
+    try:
+        body = {"prompt": PROMPT, "max_tokens": 3, "mode": "n", "count": 3}
+        status, reply = post(dash, "/generate", body)
+        assert status == 202 and len(reply["ids"]) == 3 and reply["skipped"] == 0
+        ends = events.collect("end", 3)
+        tokens = [d for e, d in events.seen if e == "token"]
+    finally:
+        events.close()
+    assert sorted(e["id"] for e in ends) == sorted(reply["ids"])
+    assert [e["outcome"] for e in ends] == ["done"] * 3
+    for did in reply["ids"]:
+        mine = sorted((t for t in tokens if t["id"] == did), key=lambda t: t["step"])
+        assert [t["token"] for t in mine] == want_tokens, did
+
+
+def test_send_n_above_the_page_cap_starts_what_fits_and_says_how_many_were_skipped(
+    system, monkeypatch
+):
+    run, dash, *_ = system()
+    go = threading.Event()
+
+    def held(did, *args):  # each request holds its place until the test lets it go
+        go.wait(WAIT)
+        dash._active.release()
+
+    monkeypatch.setattr(dash, "_run", held)
+    try:
+        status, reply = post(
+            dash,
+            "/generate",
+            {"prompt": PROMPT, "max_tokens": 1, "mode": "n", "count": dashboard.MAX_COUNT},
+        )
+    finally:
+        go.set()
+    assert status == 202 and len(reply["ids"]) == dashboard.MAX_ACTIVE
+    assert reply["skipped"] == dashboard.MAX_COUNT - dashboard.MAX_ACTIVE
+
+
 def test_a_flood_beyond_the_slots_and_the_queue_is_refused_and_counted_as_rejects(
     system, monkeypatch
 ):
@@ -563,6 +606,14 @@ def test_requests_from_the_page_are_capped(system):
         {"prompt": PROMPT, "max_tokens": 4, "mode": "ten"},
         {"prompt": PROMPT, "max_tokens": 4},
         {},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n"},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n", "count": 0},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n", "count": dashboard.MAX_COUNT + 1},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n", "count": True},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n", "count": 3.0},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n", "count": "3"},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "n", "count": None},
+        {"prompt": PROMPT, "max_tokens": 4, "mode": "one", "count": 3},
     ],
 )
 def test_a_bad_request_body_starts_nothing(system, body):

@@ -12,7 +12,8 @@ from the scripts that read the metrics files, never from this page.
                   dropped as stale, by reason; duplicate tokens; and the free memory of each
                   laptop, as its supervisor reports it. And, for the requests sent from the
                   page, "start", "token" and "end" events, and "fault" for each button.
-- POST /generate  {"prompt", "max_tokens", "mode"}, mode one, eight or flood. Each request
+- POST /generate  {"prompt", "max_tokens", "mode"}, mode one, eight or flood, or mode n with
+                  "count", a whole number from 1 to MAX_COUNT. Each request
                   goes to the gateway's own Frontend over gRPC on loopback, so deadlines, the
                   admission queue and refusals are the ones a client gets. Answers 202 with
                   the ids the events use.
@@ -57,6 +58,7 @@ log = logging.getLogger("pllm.dashboard")
 
 PAGE = Path(__file__).with_name("dashboard.html")
 MODES = {"one": 1, "eight": 8, "flood": 40}  # requests started by each button
+MAX_COUNT = 100  # requests one press of Send N may ask for; MAX_ACTIVE still bounds them
 MAX_PROMPT_CHARS = 2000
 MAX_TOKENS = 64
 MAX_BODY_BYTES = 8192
@@ -289,9 +291,12 @@ class Dashboard:
 
     # ------------------------------------------------------------------ requests
 
-    def generate(self, prompt: str, max_tokens: int, mode: str) -> tuple[int, dict]:
-        """Start the requests of one button press; (HTTP status, body)."""
-        wanted = MODES[mode]
+    def generate(
+        self, prompt: str, max_tokens: int, mode: str, count: int | None = None
+    ) -> tuple[int, dict]:
+        """Start the requests of one button press, count of them for mode n; (HTTP
+        status, body)."""
+        wanted = count if mode == "n" else MODES[mode]
         ids = []
         for _ in range(wanted):
             if not self._active.acquire(blocking=False):
@@ -448,6 +453,7 @@ class Dashboard:
                 if self.path == "/":
                     headers = {"Content-Security-Policy": CSP, "X-Frame-Options": "DENY"}
                     page = PAGE.read_bytes().replace(b"__FLOOD__", str(MODES["flood"]).encode())
+                    page = page.replace(b"__MAX_COUNT__", str(MAX_COUNT).encode())
                     self._send(200, page, "text/html; charset=utf-8", headers)
                 elif self.path == "/events":
                     self._events()
@@ -501,15 +507,22 @@ class Dashboard:
                     count -= len(chunk)
 
             def _generate(self, body: dict) -> tuple[int, dict]:
-                prompt, count, mode = body.get("prompt"), body.get("max_tokens"), body.get("mode")
+                prompt, tokens, mode = body.get("prompt"), body.get("max_tokens"), body.get("mode")
                 if not isinstance(prompt, str) or not 1 <= len(prompt) <= MAX_PROMPT_CHARS:
                     error = f"prompt must be 1 to {MAX_PROMPT_CHARS} characters"
                     return 400, {"ok": False, "error": error}
-                if type(count) is not int or not 1 <= count <= MAX_TOKENS:
+                if type(tokens) is not int or not 1 <= tokens <= MAX_TOKENS:
                     return 400, {"ok": False, "error": f"max_tokens must be 1 to {MAX_TOKENS}"}
-                if mode not in MODES:
-                    return 400, {"ok": False, "error": f"mode must be one of {sorted(MODES)}"}
-                return dashboard.generate(prompt, count, mode)
+                count = body.get("count")
+                if mode == "n":
+                    if type(count) is not int or not 1 <= count <= MAX_COUNT:
+                        return 400, {"ok": False, "error": f"count must be 1 to {MAX_COUNT}"}
+                elif mode not in MODES:
+                    error = f"mode must be one of {sorted([*MODES, 'n'])}"
+                    return 400, {"ok": False, "error": error}
+                elif "count" in body:
+                    return 400, {"ok": False, "error": "count is only for mode n"}
+                return dashboard.generate(prompt, tokens, mode, count)
 
             def _fault(self, body: dict) -> tuple[int, dict]:
                 stage, action = body.get("stage"), body.get("action")
