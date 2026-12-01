@@ -1,5 +1,5 @@
 """Cross-test of the gateway's replay (R6.5 to R6.7), written from the requirements and the
-README's Replay section by the member who did not build it.
+Replay section of docs/design.md by the member who did not build it.
 
 What is claimed, and where it is tested here:
 
@@ -41,7 +41,7 @@ LAYERS = 4
 K = 2
 BEAT = 0.05
 P = len(IDS)
-PAUSE = 0.05  # the README's pause before a refused replay starts again
+PAUSE = 0.05  # docs/design.md's pause before a refused replay starts again
 
 
 @pytest.fixture

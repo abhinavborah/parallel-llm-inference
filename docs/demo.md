@@ -9,8 +9,8 @@ history of each component.
 - Member A runs the Mac (Host A): the gateway, Stage 1, the dashboard and the projector.
 - Member B runs the Windows laptop (Host B): Stage 0.
 - Model: SmolLM2-135M for every run.
-- Network: the college Wi-Fi, with the phone hotspot as fallback (see "Network" in the
-  README).
+- Network: the college Wi-Fi, with the phone hotspot as fallback (see "Network" in
+  `docs/running.md`).
 
 ## Timing
 
@@ -37,7 +37,7 @@ history of each component.
 
 ## Setup (about 10 minutes, before the audience)
 
-1. Follow the README "Session checklist", steps 1 to 9, in order. Step 9 gives the round
+1. Follow "Session checklist" in `docs/running.md`, steps 1 to 9, in order. Step 9 gives the round
    trip in ms; note it for the fallback commands (`--rtt-ms`). Steps 5 and 6 below replace
    its step 10: start the launchers only once, with the demo's options.
 2. In `config/hosts.local.toml` on both laptops, set `[supervisor0]` to the Windows laptop's
@@ -45,7 +45,7 @@ history of each component.
    Unfreeze and the memory panel fail for Stage 0.
 3. Keep `[dashboard]` at `127.0.0.1`. The dashboard and `pllm.client` run on the Mac only:
    their channels to the gateway have no keepalive, and the dashboard has no authentication.
-4. Windows firewall (college Wi-Fi): the inbound rule under "Windows setup" in the README for
+4. Windows firewall (college Wi-Fi): the inbound rule under "Windows setup" in `docs/running.md` for
    TCP 50051 and 50061, limited to the Mac's address.
 5. Start Stage 0 on Windows:
 
