@@ -171,7 +171,9 @@ when no Beat arrives for the heartbeat timeout of 5.0~s (\code{heartbeat\_timeou
 new registration replaces it. The 5.0~s default comes from beat gaps measured across the two
 laptops on the college Wi-Fi (largest 2406~ms, one session). A dead epoch is never revived. The
 supervisor starts a new worker, which registers and gets a higher epoch from one counter, and the
-neighbour stage gets a route update.
+neighbour stage gets a route update. A break of a data stream between the stages is not treated
+as a stage death: the requests in flight on that stream fail with \code{UNAVAILABLE} and are not
+replayed (Section~VI).
 
 A death bumps the attempt of every request in the table, including idle requests that hold KV.
 Each request then resends its original messages under the new attempt with the replay flag: the
@@ -200,7 +202,8 @@ holds 8 requests, and a full queue refuses at once with \code{RESOURCE\_EXHAUSTE
 bound the steps in flight, and each stage inbox holds 16 messages per stream, so a full inbox slows
 the sender through gRPC flow control. KV admission reserves each request's maximum KV on Stage~0
 against a KV budget derived from Host~B's 0.7~GiB worker budget (254.2~MiB at $k = 15$,
-computed).
+computed). A tuning run recomputed it from measured use as 256.8~MiB, so the committed value is
+unchanged.
 
 Each failure-handling claim has an automated test that injects its fault: a kill, a suspend and
 resume, a slow step, a lost or delayed hop message, or both stages killed together. The fault
@@ -352,8 +355,9 @@ fits against $d$.}
 With 4 requests in flight and 64 new tokens, the fault injector killed one stage at token 20,
 5 repeats per stage. All 5 repeats passed for each stage: every request finished with the
 fault-free tokens, with 0 duplicate tokens and 0 divergences. The Stage~0 runs discarded 3
-stale-attempt results. Table~\ref{tab:x5} splits recovery time into four parts and gives the
-total as recorded. Stage~0's respawn is longer because Host~B's supervisor takes about 3.9~s to
+stale-attempt results. Table~\ref{tab:x5} splits recovery time into four parts. The total runs from
+the dead epoch's last beat to the first new token, so it also covers recomputing the tokens
+already sent, one message per token; the last row is that rest, computed from the means. Stage~0's respawn is longer because Host~B's supervisor takes about 3.9~s to
 start a new worker.
 
 \begin{table}[!t]
@@ -369,6 +373,7 @@ Detection & 328 (127 to 495) & 323 (60 to 471) \\
 Respawn & 674 (570 to 774) & 4059 (3848 to 4497) \\
 Weight load & 80 & 122 \\
 Replay prefill & 1252 & 1204 \\
+Rest, sent tokens replayed & 3253 & 3478 \\
 Total & 5587 (5255 to 5848) & 9186 (8936 to 9498) \\
 Repeats passed & 5 of 5 & 5 of 5 \\
 \hline
@@ -382,12 +387,12 @@ process. It ran on Stage~1 only, since on Stage~0 it would hold two Stage~0 work
 (about 1.4~GiB). Detection was by \code{heartbeat\_timeout} at 5034~ms mean; the stage was held
 6.74~s mean and total recovery was 10851~ms mean.
 
-4 of 5 repeats passed, after 15 attempts. In each passing repeat the resumed old Stage~1 sent 1
+In the second run 4 of 5 repeats passed after 15 attempts; the first run, without extra attempts,
+passed 0 of 5. In each passing repeat the resumed old Stage~1 sent 1
 late output, the gateway discarded it as \code{stale\_attempt}, and the client got each step once.
 10 attempts were replaced and repeat 4 still failed when the extra attempts ran out. Every failed
 attempt failed the same way: Stage~1 was suspended with no step in hand, so it had nothing late to
-send and the rejection could not be shown. Recovery was correct in all 15 attempts. A first run
-without extra attempts failed 5 of 5 for the same reason. The criterion is not measured on
+send and the rejection could not be shown. Recovery was correct in all 15 attempts. The first run failed for the same reason. The criterion is not measured on
 Stage~0.
 
 \subsection{X7: overload with bounds on and off}
@@ -399,8 +404,8 @@ setting sent 120 requests of 32 new tokens and ran once on a freshly started sys
 passed the credits; extra requests were refused at once with \code{RESOURCE\_EXHAUSTED}. At
 credits 8 the completed requests had about half the p99 of the bound-off run (32.1~s against
 71.1~s), with 56 of 120 refused. With the bound off every request was accepted and the queue grew
-to 58. Fewer credits lowered throughput. Deadline failures were 0, and Stage~0 stayed at about
-518~MiB against the 716.8~MiB budget in every setting.
+to 58. Fewer credits lowered throughput. Deadline failures were 0, and Stage~0's peak RSS stayed at
+about 518~MiB against the 716.8~MiB budget in every setting. Peak RSS does not rule out paging.
 
 \begin{table}[!t]
 \caption{X7: one run per setting, 120 requests; latencies of completed requests}
@@ -478,6 +483,12 @@ measurement. A broken heartbeat stream counts as a death even if the process is 
 network blip costs a respawn and a weight reload.
 \item No port has authentication. The Windows firewall limits the Stage~0 and supervisor ports to
 the other laptop's address; the Mac's ports are open to the Wi-Fi.
+\item A break of a data stream between the stages is not a stage death. The requests in flight
+on it fail with \code{UNAVAILABLE} and are not replayed. This happened once, in X2 at concurrency
+16, repeat 3: 14 of 32 requests failed, and no stage was declared dead.
+\item The KV budget is computed. In an overload run on 2026-12-01, with the editor open, Host~B
+paged: 306 disk faults in the window, the worker trimmed from 442 to 329~MiB, and swap up
+273~MB. The bounds held and the peak was 517.5~MiB.
 \item Only SmolLM2-135M is presented. Qwen3-0.6B is pinned and tested, but its Stage~0 weights
 alone (840.1~MiB) exceed Host~B's budget.
 \end{itemize}
