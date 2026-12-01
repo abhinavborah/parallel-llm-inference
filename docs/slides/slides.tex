@@ -1,500 +1,253 @@
 % Slide deck for the final presentation. Build: latexmk -pdf slides.tex
-\documentclass[aspectratio=169,11pt]{beamer}
+% Layout follows the course lecture slides: 4:3, sans serif, blue titles over a red bar.
+\documentclass[aspectratio=43,11pt]{beamer}
 
-% Fill in before the talk.
 \newcommand{\memberBname}{Metta Venkata Ramana Murthy}
 
 \usetheme{default}
 \usefonttheme{professionalfonts}
-\usepackage[T1]{fontenc}\pdfmapfile{+fira.map}
-\usepackage[sfdefault,lining,tabular]{FiraSans}
-\usepackage{lmodern}\renewcommand{\ttdefault}{lmtt}
+\usepackage[T1]{fontenc}\pdfmapfile{+qhv.map}\pdfmapfile{+qcr.map}
+\usepackage{tgheros}\renewcommand{\familydefault}{\sfdefault}
+\usepackage{tgcursor}
 \usepackage{booktabs}\usepackage{array}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning}
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.18}
 
-% Palette: neutral base, one accent.
-\definecolor{paper}{HTML}{FAFAF9}
-\definecolor{ink}{HTML}{1C1917}
-\definecolor{muted}{HTML}{78716C}
-\definecolor{hair}{HTML}{D6D3D1}
-\definecolor{accent}{HTML}{0F766E}
+% Colours sampled from the lecture slides.
+\definecolor{lecblue}{RGB}{0,0,255}
+\definecolor{bardark}{RGB}{125,0,0}
+\definecolor{barlight}{RGB}{214,70,70}
+\definecolor{lecred}{RGB}{153,0,0}
+\definecolor{lecmark}{RGB}{255,192,0}
+\definecolor{muted}{RGB}{110,110,110}
+\definecolor{hair}{RGB}{200,200,200}
 
-\setbeamercolor{background canvas}{bg=paper}
-\setbeamercolor{normal text}{fg=ink,bg=paper}
-\setbeamercolor{frametitle}{fg=ink}
-\setbeamercolor{title}{fg=ink}
-\setbeamercolor{structure}{fg=accent}
-\setbeamercolor{itemize item}{fg=accent}
-\setbeamercolor{alerted text}{fg=accent}
+\setbeamercolor{background canvas}{bg=white}
+\setbeamercolor{normal text}{fg=black,bg=white}
+\setbeamercolor{frametitle}{fg=lecblue}
+\setbeamercolor{structure}{fg=black}
+\setbeamercolor{itemize item}{fg=black}
+\setbeamercolor{itemize subitem}{fg=black}
 \setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{itemize item}{\raisebox{0.25ex}{\rule{0.7ex}{0.7ex}}}
-\setbeamertemplate{itemize subitem}{\textendash}
-\setlength{\leftmargini}{1.2em}
-\setbeamersize{text margin left=12mm,text margin right=12mm}
+\setbeamertemplate{itemize item}{\small\textbullet}
+\setbeamertemplate{itemize subitem}{\scriptsize\textbullet}
+\setbeamersize{text margin left=7mm,text margin right=7mm}
+
+\newcommand{\redbar}{%
+  \begin{tikzpicture}
+    \shade[top color=bardark,middle color=barlight,bottom color=bardark]
+      (0,0) rectangle (\textwidth,1.5mm);
+  \end{tikzpicture}}
 
 \setbeamertemplate{frametitle}{%
-  \vspace*{7mm}{\Large\bfseries\insertframetitle}\par\vspace{1mm}}
+  \vspace*{3mm}{\color{lecblue}\Large\insertframetitle}\par\vspace{0.5mm}%
+  \redbar\par\vspace{1mm}}
 
-% Footline: demo segment, presenter, page.
-\newcommand{\presenter}{}
-\setbeamertemplate{footline}{%
-  \hbox to \paperwidth{\hspace{12mm}\color{muted}\scriptsize
-    \insertsectionhead\hfill\presenter\hspace{8mm}\insertframenumber\hspace{12mm}}%
-  \vspace{4mm}}
+% The lecture slides have no footer.
+\setbeamertemplate{footline}{\vspace{3mm}}
 
-\newcommand{\bignumsize}{30}
-\newcommand{\bignum}[2]{{\color{accent}\fontsize{\bignumsize}{\bignumsize}\selectfont\bfseries #1\par}\vspace{1mm}{\small\color{muted}#2\par}}
+\newcommand{\bignum}[3][26]{{\color{lecred}\fontsize{#1}{#1}\selectfont #2\par}\vspace{1mm}{\small #3\par}}
+\newcommand{\hl}[1]{{\setlength{\fboxsep}{1pt}\colorbox{lecmark}{#1}}}
 \newcommand{\fnote}[1]{{\footnotesize\color{muted}#1}}
-\newcommand{\code}[1]{{\ttfamily #1}}
 
-% Use the rendered diagram if present, else the TikZ fallback.
-\newcommand{\figorfallback}[3]{%
-  \IfFileExists{../figures/#1.pdf}{\includegraphics[#2]{../figures/#1.pdf}}{%
-    \IfFileExists{../figures/#1.png}{\includegraphics[#2]{../figures/#1.png}}{#3}}}
-
-\tikzset{
-  box/.style={draw=ink,line width=0.6pt,minimum height=9mm,minimum width=26mm,align=center,font=\small},
-  host/.style={draw=hair,line width=0.6pt,inner sep=4mm},
-  flow/.style={-{Latex[length=2mm]},line width=0.6pt,draw=ink},
-  ctrl/.style={-{Latex[length=2mm]},line width=0.6pt,draw=muted,dashed},
-  lbl/.style={font=\scriptsize,text=muted},
-}
+\pgfplotsset{lecaxis/.style={
+  label style={font=\scriptsize}, ticklabel style={font=\scriptsize},
+  /pgf/number format/assume math mode=true,
+  axis line style={draw=hair}, tick style={draw=hair},
+  grid style={draw=hair}, legend cell align=left}}
 
 \title{Pipeline-parallel LLM inference with fault recovery}
-\subtitle{SmolLM2-135M split across two laptops}
 \date{2026-12-01}
 
 \begin{document}
 
-% 1
-\section{Opening}
-\renewcommand{\presenter}{Member A}
-{
-\setbeamertemplate{footline}{}
-\begin{frame}
-  \vspace*{4mm}
-  {\fontsize{26}{30}\selectfont\bfseries Pipeline-parallel LLM inference\\ with fault recovery\par}
-  \vspace{3mm}
-  {\large\color{muted}SmolLM2-135M split across two laptops over gRPC\par}
-  \vspace{2mm}
-  {\color{accent}\rule{24mm}{1.2pt}}
-  \vspace{8mm}
-
-  \begin{columns}[T,onlytextwidth]
-    \column{0.42\textwidth}
-      {\bfseries Abhinav Borah}\par
-      {\small\color{muted}GitHub abhinavborah\\Host A, macOS}
-    \column{0.42\textwidth}
-      {\bfseries \memberBname}\par
-      {\small\color{muted}GitHub murthymetta2002\\Host B, Windows}
-    \column{0.16\textwidth}
-  \end{columns}
-  \vfill
-  {\small\color{muted}Distributed Systems, IIIT Hyderabad\hfill 2026-12-01}
+\begin{frame}[plain]
+  \vspace*{6mm}
+  \redbar
+  \vspace{12mm}
+  \begin{center}
+    {\Large Pipeline-parallel LLM inference\\[1mm] with fault recovery\par}
+    \vspace{8mm}
+    Abhinav Borah\\[1mm]
+    \memberBname\par
+    \vspace{6mm}
+    Distributed Systems, project topic 38\\[1mm]
+    IIIT Hyderabad\\[1mm]
+    2026-12-01
+  \end{center}
+  \vspace{10mm}
+  \redbar
 \end{frame}
-}
 
-% 2
-\begin{frame}{What the spec asks, what we built}
-  \small
-  \footnotesize\renewcommand{\arraystretch}{1.12}\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}@{}}
+\begin{frame}{Topic 38 and what we built}
+  \renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.48\textwidth}@{}}
     \toprule
-    \color{muted}Spec & \color{muted}Built \\
+    \textcolor{muted}{Spec asks} & \textcolor{muted}{We built} \\
     \midrule
-    Split layers between two workers & Stage 0: layers 0 to 14 on Host B. Stage 1: layers 15 to 29 on Host A \\
-    Transfer activations over RPC & gRPC streams, raw little-endian fp32 tensors \\
-    Per-request ordering and KV state & Step checks per request and attempt; one KV cache per request \\
-    Bounded queues, timeouts & Admission queue 8, 8 credits, 14 running; deadlines on the gateway clock \\
-    Optional micro-batching & Not built \\
-    Restart and replay & Supervisor respawns the worker; gateway replays from step 0 \\
-    Discard stale outputs & Filter by request, attempt, step and epoch \\
-    Compare and report & X1a equal on one host; X1b agreement across hosts; X2, X4 latency and throughput; X3 bytes \\
+    Split layers over workers & Two laptops, 15 layers each \\
+    Activations by RPC & gRPC, raw fp32 \\
+    Order, KV state, bounds & Checks per request, queue 8 \\
+    Restart and replay & Supervisors, prompt replay \\
+    Drop stale outputs & Fencing \\
+    Micro-batching (optional) & Not built \\
     \bottomrule
   \end{tabular}
+  \note{Topic 38. The model is SmolLM2-135M-Instruct, CPU fp32, greedy decoding, split at k = 15. It would fit on one laptop; we split it to show the distributed parts. Fencing uses request id, attempt, step and epoch. The gateway runs at most 14 requests, with an admission queue of 8, 8 credits for steps in flight, and a stage inbox of 16 messages per stream. Deadlines use the gateway clock only.}
 \end{frame}
 
-% 3
 \begin{frame}{Architecture}
   \centering
-  \figorfallback{architecture}{width=\textwidth,height=0.72\textheight,keepaspectratio}{%
-  \begin{tikzpicture}[node distance=10mm and 14mm]
-    \node[box] (client) {Client};
-    \node[box,right=of client] (gw) {Gateway\\\scriptsize admission, decode loop,\\\scriptsize result filter};
-    \node[box,right=22mm of gw] (s0) {Stage 0\\\scriptsize embedding, layers 0 to 14};
-    \node[box,below=16mm of s0] (s1) {Stage 1\\\scriptsize layers 15 to 29, LM head};
-    \node[box,below=16mm of gw] (sup) {Supervisor\\\scriptsize one per laptop};
-    \draw[flow] (client) to node[above,lbl]{Generate} (gw);
-    \draw[flow] (gw) to node[above,lbl]{Steps} (s0);
-    \draw[flow] (s0) to node[right,lbl]{Steps (activations)} (s1);
-    \draw[flow] (s1.west) to[bend left=12] node[below,lbl,pos=0.6]{Push} (gw.south east);
-    \draw[ctrl] (sup) to node[left,lbl]{restart} (gw.south);
-  \end{tikzpicture}}
-
-  \vspace{2mm}
-  \fnote{Host A (macOS): gateway and Stage 1. Host B (Windows): Stage 0. Split k = 15.}
+  \includegraphics[width=\textwidth,height=0.72\textheight,keepaspectratio]{architecture_slide.png}\par
+  \vspace{1mm}
+  \fnote{Abhinav Borah ran Host A. \memberBname{} ran Host B.}
+  \note{Host A is macOS arm64 with 24 GB. It runs the gateway and Stage 1. Host B is Windows 11 x86-64 with 5.85 GiB. It runs Stage 0 under a 0.7 GiB peak RSS budget. Each activation is 576 x 4 B per position. Both stages send heartbeats to the gateway; the figure shows the one from Stage 0. Each supervisor restarts its worker after any exit.}
 \end{frame}
 
-% 4
-\begin{frame}{Request flow: one decode step}
-  \begin{columns}[c,onlytextwidth]
-    \column{0.64\textwidth}
-      \centering
-      \figorfallback{decode_sequence}{width=\linewidth,height=0.79\textheight,keepaspectratio}{%
-      \begin{tikzpicture}[x=24mm,y=-7.5mm,font=\scriptsize]
-        \foreach \x/\n in {0/Client,1/Gateway,2/Stage 0,3/Stage 1}{
-          \node[font=\small\bfseries] at (\x,0) {\n};
-          \draw[hair,line width=0.6pt] (\x,0.6) to (\x,7.4);}
-        \draw[flow] (0,1.2) to node[above,lbl]{Generate(prompt)} (1,1.2);
-        \draw[flow] (1,2.2) to node[above,lbl]{prompt, start\_pos 0} (2,2.2);
-        \draw[flow] (2,3.2) to node[above,lbl]{activations} (3,3.2);
-        \draw[flow] (3,4.2) to node[above,lbl]{Push(token, step)} (1,4.2);
-        \draw[flow] (1,5.2) to node[above,lbl]{Token} (0,5.2);
-        \draw[flow] (1,6.4) to node[above,lbl]{next token, step + 1} (2,6.4);
-      \end{tikzpicture}}
-    \column{0.32\textwidth}
-      \small
-      \begin{itemize}\setlength{\itemsep}{2mm}
-        \item Prompt goes once, at \code{start\_pos} 0
-        \item Then one token per step
-        \item Each message carries request id, attempt, step and epochs
-        \item The gateway keeps the token history
-      \end{itemize}
-  \end{columns}
+\begin{frame}{One decode step}
+  \centering
+  \includegraphics[width=\textwidth,height=0.76\textheight,keepaspectratio]{decode_slide.png}
+  \note{The prompt goes once, at step 0. After that each step sends one token. Every message carries request id, attempt and step, and each result also carries the Stage 1 epoch. The gateway keeps the token history and filters every result before the client sees it. Each token crosses the Wi-Fi twice.}
 \end{frame}
 
-% 5
-\section{Placement and memory}
-\renewcommand{\presenter}{Member B, then Member A}
 \begin{frame}{Placement and memory}
-  \begin{columns}[T,onlytextwidth]
-    \column{0.56\textwidth}
-      \begin{tikzpicture}[x=0.052mm]
-        \draw[ink,dashed,line width=0.8pt] (716.8,-9mm) to (716.8,16mm);
-        \node[anchor=west,font=\small] at (0,13mm) {Stage 0, k = 15};
-        \fill[accent] (0,6mm) rectangle (518.7,10.5mm);
-        \node[anchor=west,font=\small\bfseries,fill=paper,inner sep=1pt] at (528,8.25mm) {518.7 MiB};
-        \node[anchor=west,font=\small] at (0,1mm) {Whole model};
-        \fill[muted] (0,-6mm) rectangle (985.2,-1.5mm);
-        \node[anchor=west,font=\small\bfseries] at (995,-3.75mm) {985.2 MiB};
-        \node[anchor=north,font=\scriptsize,text=ink] at (716.8,-9mm) {budget 716.8 MiB};
-      \end{tikzpicture}
-
-      \fnote{Host B peak RSS. Stage 0: X9. Whole model: X2, one process.}
-      \note{Stage 0 at k = 15: lifetime peak from X9. Whole model: one process on Host B, load peak 985.2 MiB, 797.4 MiB maximum while serving (X2). The split Stage 0 served at about 417 MiB RSS.}
-    \column{0.38\textwidth}
-      \bignum{0.7 GiB}{Host B budget, peak RSS of the whole worker process}
-      \vspace{5mm}
-
-      \small
-      KV admission: 254.2 MiB, 11,570 positions of 23,040 bytes.
-      \note{Each request reserves its prompt plus max\_tokens positions before it may queue. Budget: 0.7 GiB less runtime 196 MiB, margin 64 MiB and Stage 0 weights 202.6 MiB.}
-  \end{columns}
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[lecaxis,
+      xbar, width=0.86\textwidth, height=42mm,
+      xmin=0, xmax=1150, xlabel={peak RSS on Host B, MiB},
+      symbolic y coords={Stage 0 only,Whole model}, ytick=data,
+      yticklabel style={font=\small}, enlarge y limits=0.5,
+      bar width=7mm, nodes near coords, nodes near coords style={font=\small,/pgf/number format/assume math mode=true},
+      xmajorgrids]
+      \addplot[fill=lecblue,draw=none] coordinates {(518.7,Stage 0 only) (985.2,Whole model)};
+      \draw[lecred,line width=1.2pt,dashed] (axis cs:716.8,{[normalized]-1}) to (axis cs:716.8,{[normalized]2});
+    \end{axis}
+  \end{tikzpicture}\par
+  \vspace{2mm}
+  {\small Host B budget \hl{716.8 MiB}: the whole model does not fit\par}
+  \note{The Host B budget is 0.7 GiB peak RSS for the whole worker process, which is 716.8 MiB. The whole model as one process on Host B peaked at 985.2 MiB while loading and 797.4 MiB while serving (X2). Stage 0 at k = 15 peaked at 518.7 MiB (X9) and served at about 417 MiB. The KV budget is 0.7 GiB less the runtime (196 MiB), a margin (64 MiB) and the Stage 0 weights (202.6 MiB). To stay within it, each request reserves its prompt plus max\_tokens positions before it may queue.}
 \end{frame}
 
-% 6
-\section{Correctness}
-\renewcommand{\presenter}{Member A, then Member B}
-\begin{frame}{Correctness against single-process inference}
-  \begin{columns}[T,onlytextwidth]
-    \column{0.46\textwidth}
-      {\bfseries X1a}\quad{\small\color{muted}one host, fp32, batch 1}\par\vspace{4mm}
-      \bignum{250 of 250}{exact token match on each host, max logit difference 0.0}
-      \vspace{4mm}
-      \fnote{50 prompts, splits 1, 7, 15, 22, 29}
-    \column{0.46\textwidth}
-      {\bfseries X1b}\quad{\small\color{muted}across the two laptops}\par\vspace{4mm}
-      \bignum{800 of 800}{tokens agree with each host's reference, 50 of 50 prompts}
-      \vspace{4mm}
-      \fnote{Max logit difference 6.29e-05 (Host A), 3.05e-05 (Host B). Agreement, not bit-exact equality.}
-      \note{Host A is macOS arm64, Host B Windows x86-64; the low bits of the logits differ, so cross-host runs report agreement. X1a: 50 prompts of 128 tokens, 16 new tokens.}
-  \end{columns}
-\end{frame}
-
-% 7
-\section{Concurrency and backpressure}
-\renewcommand{\presenter}{Member B, then Member A}
-\begin{frame}{Throughput against concurrency (X2)}
+\begin{frame}{Correct, but slower than one process}
   \begin{columns}[c,onlytextwidth]
-    \column{0.62\textwidth}
+    \column{0.40\textwidth}
+      \bignum[22]{250 of 250}{comparisons match exactly on each host (X1a)}
+      \vspace{6mm}
+      \bignum[22]{800 of 800}{tokens agree across hosts (X1b)}
+    \column{0.58\textwidth}
       \begin{tikzpicture}
-        \begin{axis}[
-          width=\linewidth, height=60mm,
+        \begin{axis}[lecaxis,
+          width=\linewidth, height=55mm,
           xmode=log, log basis x=2, xtick={1,2,4,8,16}, xticklabels={1,2,4,8,16},
           ymin=0, ymax=95,
-          xlabel={concurrency}, ylabel={tokens/s},
-          label style={font=\scriptsize,text=muted}, ticklabel style={font=\scriptsize},
-          axis line style={draw=hair}, tick style={draw=hair},
-          ymajorgrids, grid style={draw=hair},
-          legend style={draw=none,fill=none,font=\scriptsize,at={(0.97,0.60)},anchor=east},
-          legend cell align=left,
+          xlabel={concurrency}, ylabel={tokens/s (X2)},
+          ymajorgrids,
+          legend style={draw=none,fill=none,font=\scriptsize,at={(0.97,0.55)},anchor=east},
         ]
-          \addplot[accent,line width=1.4pt,mark=*,mark size=1.6pt,
-            error bars/.cd,y dir=both,y explicit,error bar style={accent}]
+          \addplot[lecblue,line width=1.4pt,mark=*,mark size=1.6pt,
+            error bars/.cd,y dir=both,y explicit,error bar style={lecblue}]
             coordinates {(1,11.6)+-(0,1.2) (2,20.0)+-(0,3.6) (4,25.6)+-(0,4.7) (8,28.9)+-(0,3.3) (16,27.6)+-(0,6.4)};
-          \addlegendentry{Pipeline, two laptops}
+          \addlegendentry{Pipeline}
           \addplot[muted,line width=1.0pt,mark=*,mark size=1.4pt,
             error bars/.cd,y dir=both,y explicit,error bar style={muted}]
             coordinates {(1,79.7)+-(0,3.3) (2,81.3)+-(0,2.2) (4,81.1)+-(0,1.4) (8,81.4)+-(0,1.6) (16,81.0)+-(0,1.4)};
-          \addlegendentry{One process, Host A}
-          \addplot[only marks,ink,mark=square*,mark size=1.6pt] coordinates {(1,15.0)};
-          \addlegendentry{One process, Host B}
+          \addlegendentry{One process}
         \end{axis}
       \end{tikzpicture}
-    \column{0.34\textwidth}
-      \bignum{2.5 times}{pipeline throughput, concurrency 1 to 8}
-      \vspace{4mm}
-
-      \small One process on Host A is faster at every concurrency.
-      \vspace{3mm}
-
-      \fnote{Mean and stdev, 5 repeats of 32 requests. 0 ordering violations.}
-      \note{Each token crosses the Wi-Fi twice, round trip median 17.36 ms, p95 69.44 ms. Concurrency 16 includes one cell that lost 14 of 32 requests when the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; its rerun completed 32 of 32 at 29.3 tokens/s. Host B single process: 15.0 tokens/s at concurrency 1 only, peak 985.2 MiB, above the budget.}
   \end{columns}
+  \note{X1a: one host, fp32, batch 1; 50 prompts of 128 tokens times 5 splits (1, 7, 15, 22 and 29) is 250 comparisons of 16 new tokens each, maximum logit difference 0.0. X1b: 50 of 50 prompts, maximum logit difference 6.29e-05 against Host A and 3.05e-05 against Host B. This is agreement, not bit-exact equality, since arm64 and x86-64 differ in the low bits. X2: one process means Host A. Mean and standard deviation over 5 repeats of 32 requests, 0 ordering violations. Throughput rises 2.5 times from concurrency 1 to 8. Each token crosses the Wi-Fi twice, with a median round trip of 17.36 ms and p95 of 69.44 ms in one Host A probe, against a few milliseconds of compute per token. One concurrency 16 cell lost 14 of 32 requests when the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; its rerun completed 32 of 32 at 29.3 tokens/s.}
 \end{frame}
 
-% 8
-\begin{frame}{Backpressure: bounds on and off (X7)}
-  \footnotesize
-  \begin{tabular}{@{}llrrrrr@{}}
-    \toprule
-    \color{muted}queue & \color{muted}credits & \color{muted}completed req/s & \color{muted}completed & \color{muted}rejected & \color{muted}e2e p99 ms & \color{muted}queue peak \\
-    \midrule
-    8 & 1 & 0.40 & 37 & 83 & 62783.62 & 8 \\
-    8 & 2 & 0.64 & 52 & 68 & 40498.60 & 8 \\
-    8 & 4 & 0.70 & 59 & 61 & 35677.14 & 8 \\
-    \color{accent}8 & \color{accent}8 & \color{accent}0.81 & \color{accent}64 & \color{accent}56 & \color{accent}32126.76 & \color{accent}8 \\
-    off & 8 & 0.90 & 120 & 0 & 71115.61 & 58 \\
-    \bottomrule
-  \end{tabular}
-
-  \vspace{6mm}
-  \small
-  Bound on: a full queue refuses at once with \code{RESOURCE\_EXHAUSTED}. Bound off: the queue grows to 58.
-
-  \vspace{3mm}
-  \fnote{120 requests at 1.61 requests/s. One run per setting.}
-  \note{Rate is 2 times the measured capacity of 0.807 requests/s. Latencies are of completed requests. Stage 0 stayed at about 518 MiB against 716.8 MiB in every row. Fewer credits lower throughput.}
+\begin{frame}{Failure recovery and fencing}
+  \centering
+  \includegraphics[width=0.96\textwidth,height=0.76\textheight,keepaspectratio]{../figures/recovery_sequence_slide.png}
+  \note{The gateway declares a stage dead when its stream breaks or after 5 s without a heartbeat. The gateway marks that epoch dead and raises the attempt by one. The supervisor restarts the worker with no manual step. The new stage registers with a new epoch, and the gateway replays the prompt and the tokens so far, which rebuilds the KV state from step 0. The gateway checks replayed tokens against the history and does not send them again. A late token from the old process carries the old attempt, so the gateway drops it. The stage itself refuses WRONG\_EPOCH, BAD\_SENDER and STALE\_ATTEMPT, checked in that order.}
 \end{frame}
 
-% 9
-\section{Crash recovery}
-\renewcommand{\presenter}{Member A, then Member B}
-\begin{frame}{Crash recovery: kill, respawn, replay}
-  \begin{columns}[c,onlytextwidth]
-    \column{0.64\textwidth}
-      \centering
-      \figorfallback{recovery_sequence}{width=\linewidth,height=0.75\textheight,keepaspectratio}{%
-      \begin{tikzpicture}[x=30mm,y=-7.5mm,font=\scriptsize]
-        \foreach \x/\n in {0/Gateway,1/Supervisor,2/Stage 0}{
-          \node[font=\small\bfseries] at (\x,0) {\n};
-          \draw[hair,line width=0.6pt] (\x,0.6) to (\x,7.4);}
-        \node[lbl] at (2,1.2) {killed};
-        \draw[ctrl] (2,1.8) to node[above,lbl]{heartbeat stream breaks} (0,1.8);
-        \node[lbl,anchor=west] at (0.05,2.6) {epoch dead, attempt + 1};
-        \draw[flow] (1,3.4) to node[above,lbl]{respawn} (2,3.4);
-        \draw[flow] (2,4.4) to node[above,lbl]{Register, higher epoch} (0,4.4);
-        \draw[flow] (0,5.4) to node[above,lbl]{replay prompt and sent tokens} (2,5.4);
-        \node[lbl,anchor=west] at (0.05,6.4) {replayed tokens checked, not resent};
-      \end{tikzpicture}}
-    \column{0.32\textwidth}
-      \small
-      \begin{itemize}\setlength{\itemsep}{2mm}
-        \item The supervisor restarts the worker, no manual step
-        \item Every running request gets a new attempt
-        \item Replay rebuilds KV from step 0
-        \item The client sees each token once
-      \end{itemize}
-  \end{columns}
-\end{frame}
-
-% 10
-\begin{frame}{Recovery time in four parts (X5)}
+\begin{frame}{Recovery in numbers}
   \begin{columns}[T,onlytextwidth]
-    \column{0.30\textwidth}
-      \bignum{5587 ms}{mean total, Stage 1 killed}
-      \vspace{5mm}
-
-      \bignum{9186 ms}{mean total, Stage 0 killed}
-    \column{0.64\textwidth}
-      \footnotesize
-      \begin{tabular}{@{}lrr@{}}
-        \toprule
-        \color{muted}ms, mean of 5 & \color{muted}Stage 1 (Host A) & \color{muted}Stage 0 (Host B) \\
-        \midrule
-        detection & 328 & 323 \\
-        respawn & 674 & 4059 \\
-        weight load & 80 & 122 \\
-        replay prefill & 1252 & 1204 \\
-        total & 5587 & 9186 \\
-        repeats passed & 5 of 5 & 5 of 5 \\
-        \bottomrule
-      \end{tabular}
-
-      \vspace{5mm}
-      \small Every request finished with the fault-free tokens. 0 duplicate tokens, 0 divergences.
-      \vspace{2mm}
-
-      \fnote{Kill at token 20 of 64, 4 requests in flight. Total runs from the last beat to the first new token; the rest is recomputing sent tokens.}
-      \note{Stage 0 respawn is longer because Host B's supervisor takes about 3.9 s to start a new worker. Range of totals: 5255 to 5848 ms (Stage 1), 8936 to 9498 ms (Stage 0). Stage 0 runs discarded 3 stale-attempt results.}
+    \column{0.5\textwidth}
+      \bignum{5587 ms}{mean recovery, Stage 1 killed (X5)}
+      \vspace{6mm}
+      \bignum{9186 ms}{mean recovery, Stage 0 killed (X5)}
+    \column{0.5\textwidth}
+      \bignum{0}{duplicate tokens}
+      \vspace{6mm}
+      \bignum{4 of 5}{repeats passed after 15 attempts (X6, Stage 1 only)}
   \end{columns}
+  \vfill
+  \fnote{The X5 total also counts recomputing the tokens already sent, so its four parts do not add up to it.}
+  \note{X5: kill at token 20 of 64 with 4 requests in flight, 5 of 5 repeats passed per stage. Every request ended with the fault-free tokens, 0 duplicates and 0 divergences. Totals run from the last beat to the first new token. The four parts do not add up to the total, because the total also includes recomputing the tokens already sent. Parts in ms, Stage 1 then Stage 0: detection 328 and 323, respawn 674 and 4059, weight load 80 and 122, replay prefill 1252 and 1204. Host B's supervisor takes about 3.9 s to start a worker. X6 ran on Stage 1 only, since two Stage 0 workers would need about 1.4 GiB on Host B. 4 of 5 repeats passed after 15 attempts. In each passing repeat the resumed old Stage 1 sent 1 late output, and the gateway dropped it as stale\_attempt. In the failed attempts the suspended stage held no step, so it had nothing late to send. Recovery was correct in all 15.}
 \end{frame}
 
-% 11
-\section{Fencing}
-\renewcommand{\presenter}{Member B, then Member A}
-\begin{frame}{Fencing a paused worker (X6)}
-  \begin{columns}[T,onlytextwidth]
-    \column{0.44\textwidth}
-      \small
-      \begin{itemize}\setlength{\itemsep}{1.5mm}
-        \item Stage refuses \code{WRONG\_EPOCH}, \code{BAD\_SENDER}, \code{STALE\_ATTEMPT}
-        \item Gateway drops results with a stale attempt, step or epoch
-      \end{itemize}
-    \column{0.50\textwidth}
-      \bignum{1 late output}{per passing repeat, dropped as \code{stale\_attempt}}
-      \vspace{4mm}
-
-      \small 4 of 5 repeats passed after 15 attempts.
-      \vspace{3mm}
-
-      \fnote{Stage 1 only: two Stage 0 workers need about 1.4 GiB on Host B.}
-      \note{Recovery was correct in all 15 attempts. Failed attempts: the suspended stage held no step, so it had nothing late to send. Detection by heartbeat timeout 5034 ms mean, total recovery 10851 ms mean. The stage checks run in the order WRONG\_EPOCH, BAD\_SENDER, STALE\_ATTEMPT.}
-  \end{columns}
+\begin{frame}{Network cost and overload}
+  \vspace{2mm}
+  \bignum{2304 B}{of activations per position (X3)}
+  \vspace{5mm}
+  \bignum{2.268}{ms per token per ms of hop delay (X4)}
+  {\footnotesize Checked fit, against nominal delay: CI 2.064 to 2.472, so it does not hold 2.0. Fit against the achieved hold: 2.086, which holds.\par}
+  \vspace{5mm}
+  \bignum{32.1 s}{p99 with bounds on, 56 of 120 refused; 71.1 s with bounds off (X7)}
+  \note{X3: 2304.10 to 2307.00 B per position on the Stage 0 to Stage 1 prefill, for prompt lengths 16, 128 and 512. Overhead is at most 51.0 B per message, against a 128 B bound. X4 at concurrency 1: two hops are delayed, so we expected a slope of 2.0. The checked fit against the nominal delay d gives 2.268, CI 2.064 to 2.472, so it does not hold 2.0. The real hold per message was longer than d, for example 54.7 ms at d = 50. The fit against the achieved hold gives 2.086, CI 1.920 to 2.252, which holds 2.0, but it was not the checked fit. At concurrency 4 the slope is 1.492, since pipelining hides part of the delay. X7: one run per setting, 120 requests at 1.61 requests/s, 2 times the measured capacity of 0.807. With queue 8 and 8 credits, 56 of 120 were refused at once and the queue peaked at 8. With the bound off, 0 were refused and the queue grew to 58.}
 \end{frame}
 
-% 12
-\section{Results}
-\renewcommand{\presenter}{Member A, then Member B}
-\begin{frame}{Communication cost (X3, X4)}
-  \begin{columns}[T,onlytextwidth]
-    \column{0.44\textwidth}
-      {\bfseries Bytes per hop}\par\vspace{3mm}
-      \bignum{2304 B}{activations per position, 576 x 4}
-      \vspace{3mm}
-
-      \small Measured 2304.10 to 2307.00. Overhead at most 51.0 B per message.
-      \vspace{2mm}
-
-      \fnote{Stage 0 to Stage 1 prefill, lengths 16, 128, 512, 5 requests each.}
-      \note{Overhead bound is 128 B per message. The gateway to Stage 0 prefill grows with the prompt since it carries token ids.}
-    \column{0.50\textwidth}
-      {\bfseries TPOT against injected hop delay}\par\vspace{3mm}
-      \footnotesize
-      \begin{tabular}{@{}llrl@{}}
-        \toprule
-        \color{muted}conc. & \color{muted}fit against & \color{muted}slope & \color{muted}95\% CI \\
-        \midrule
-        1 & nominal delay d & 2.268 & 2.064 to 2.472 \\
-        1 & achieved hold & \color{accent}2.086 & 1.920 to 2.252 \\
-        4 & nominal delay d & 1.492 & 1.147 to 1.838 \\
-        \bottomrule
-      \end{tabular}
-
-      \vspace{4mm}
-      \small Expected 2.0. The fit against d misses it: the real hold was longer than d.
-      \note{Two hops are delayed, so 2 ms per token per ms of d. Example: achieved hold 54.7 ms at d = 50. At concurrency 4, pipelining hides part of the delay. 25 cells per fit, 0 failed requests.}
-  \end{columns}
-\end{frame}
-
-% 13
 \begin{frame}{Capacity-aware split (X9)}
   \begin{columns}[c,onlytextwidth]
-    \column{0.60\textwidth}
+    \column{0.64\textwidth}
       \begin{tikzpicture}
-        \begin{axis}[
-          width=\linewidth, height=60mm,
+        \begin{axis}[lecaxis,
+          width=\linewidth, height=58mm,
           xtick={4,8,11,15}, xmin=2.5, xmax=16.5,
-          ymin=0, ymax=62,
-          xlabel={split point k (layers on Host B)}, ylabel={tokens/s},
-          label style={font=\scriptsize,text=muted}, ticklabel style={font=\scriptsize},
-          axis line style={draw=hair}, tick style={draw=hair},
-          ymajorgrids, grid style={draw=hair},
-          legend style={draw=none,fill=none,font=\scriptsize,at={(0.5,1.03)},anchor=south},legend columns=2,
-          legend cell align=left,
+          ymin=0, ymax=65,
+          xlabel={layers on Host B (k)}, ylabel={tokens/s},
+          ymajorgrids,
+          legend style={draw=none,fill=none,font=\scriptsize,at={(0.5,1.02)},anchor=south},legend columns=2,
         ]
-          \addplot[accent,line width=1.4pt,mark=*,mark size=1.6pt,
-            error bars/.cd,y dir=both,y explicit,error bar style={accent}]
+          \addplot[lecblue,line width=1.4pt,mark=*,mark size=1.6pt,
+            error bars/.cd,y dir=both,y explicit,error bar style={lecblue}]
             coordinates {(4,45.09)+-(0,11.43) (8,45.60)+-(0,3.85) (11,37.78)+-(0,2.00) (15,28.61)+-(0,1.45)};
           \addlegendentry{concurrency 4}
           \addplot[muted,line width=1.0pt,mark=*,mark size=1.4pt,
             error bars/.cd,y dir=both,y explicit,error bar style={muted}]
             coordinates {(4,16.28)+-(0,1.19) (8,18.00)+-(0,0.66) (11,16.86)+-(0,1.09) (15,14.78)+-(0,0.61)};
           \addlegendentry{concurrency 1}
-          \node[font=\scriptsize,text=ink,anchor=south] at (axis cs:4,57) {chosen};
-          \node[font=\scriptsize,text=ink,anchor=south] at (axis cs:15,31) {even};
+          \node[font=\scriptsize,anchor=south] at (axis cs:4,57.5) {chosen};
+          \node[font=\scriptsize,anchor=south] at (axis cs:15,31) {even};
         \end{axis}
       \end{tikzpicture}
-    \column{0.36\textwidth}
-      \small
-      Host B is the slower stage: 29.7 against 11.0 ms per step at k = 15.
-      \vspace{3mm}
-
-      Host B peak: 518.7 MiB at k = 15, 294.5 MiB at k = 4.
-      \vspace{3mm}
-
-      \fnote{k = 4 was extrapolated beyond the probed layer counts; its cells spread 25.90 to 55.05. 5 repeats.}
-      \note{Moving layers to Host A raises throughput until the stages balance: at k = 4 they are 8.6 and 10.1 ms per step. Every K was within the 716.8 MiB budget with 0 disk faults.}
-  \end{columns}
-\end{frame}
-
-% 14
-\begin{frame}{Limitations}
-  \small
-  \begin{itemize}\setlength{\itemsep}{3mm}
-    \item Micro-batching not built; batched upper bound not measured
-    \item Timed results from one session, 2026-12-01; X7 one run per setting
-    \item Host B had other programs open; 0.57 GiB free at X2 launch
-    \item Gateway is a single point of failure
-    \item Shared Wi-Fi; heartbeat timeout tuned for it
-  \end{itemize}
-\end{frame}
-
-% 15
-\begin{frame}{Conclusion}\renewcommand{\bignumsize}{26}
-  \begin{columns}[T,onlytextwidth]
-    \column{0.36\textwidth}
-      \bignum{800 of 800}{tokens agree across the laptops (X1b)}
-    \column{0.26\textwidth}
-      \bignum{0}{duplicate tokens after a kill of either stage (X5)}
     \column{0.34\textwidth}
-      \bignum{28.9}{tokens/s at concurrency 8, against 81.4 for one process on Host A (X2)}
+      \bignum[20]{28.6 to 45.6}{tokens/s, k = 15 to k = 8}
+      \vspace{5mm}
+      {\small Chosen k = 4 is \hl{extrapolated}\par}
   \end{columns}
-  \vspace{10mm}
-
-  \small
-  Slower than one process, since each token crosses the Wi-Fi twice.
-  \note{Moving layers to Host A raised concurrency 4 throughput from 28.6 to 45.6 tokens/s at k = 8 (X9). X5 totals 5587 ms (Stage 1) and 9186 ms (Stage 0).}
+  \note{At the even split k = 15, Host B is the slower stage: 29.7 against 11.0 ms per step. Moving layers to Host A raises throughput at concurrency 4 until the stages balance; at k = 4 they take 8.6 and 10.1 ms per step. The chosen k = 4 gave 45.09 tokens/s at concurrency 4, but its cells spread from 25.90 to 55.05, and at concurrency 1 it gave 16.28 against 18.00 at k = 8. The chosen k lies outside the probed layer counts on both hosts. 5 repeats per cell. Host B's peak fell from 518.7 MiB to 294.5 MiB, within 716.8 MiB at every k, with 0 disk faults.}
 \end{frame}
 
-% 16
-\appendix
-\section{Backup}
-\renewcommand{\presenter}{}
-\begin{frame}[fragile]{How to run}
-  \small One laptop, Python 3.12+ and uv:
+\begin{frame}{Limitations}
+  \begin{itemize}\setlength{\itemsep}{3mm}
+    \item No micro-batching
+    \item Gateway is a single point of failure
+    \item A stall of the link between the stages failed 14 of 32 requests in one X2 cell; no replay for a broken data link
+    \item \#42: Host B paged under overload (306 disk faults) with the editor open; bounds held
+    \item X6 on Stage 1 only; X7 one run per setting; one session on shared Wi-Fi
+  \end{itemize}
+  \note{Without micro-batching we did not measure a batched single process, which could beat the pipeline. All timed results come from one session on 2026-12-01. Host B had other programs open and 0.57 GiB free at the X2 launch. The 5.0 s heartbeat timeout is tuned for this network. In the X2 cell, the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; no stage was declared dead, so nothing was replayed, and the rerun of that cell completed 32 of 32. In \#42, the worker's disk-fault count rose by 306 while Windows trimmed it under the memory pressure of the whole laptop; the worker stayed far below its budget. No port has authentication.}
+\end{frame}
+
+\begin{frame}{Conclusion}
   \vspace{2mm}
-\begingroup\footnotesize
-\begin{verbatim}
-git clone https://github.com/abhinavborah/parallel-llm-inference.git
-cd parallel-llm-inference
-uv sync
-uv run python -m pllm.models smollm2-135m
-uv run python -m pllm.launch smollm2-135m --dashboard
-\end{verbatim}
-\endgroup
-  \vspace{1mm}
-  In a second terminal:
-  \vspace{1mm}
-\begingroup\footnotesize
-\begin{verbatim}
-uv run python -m pllm.client "The capital of France is" --max-tokens 16 --timeout 30
-\end{verbatim}
-\endgroup
-  \vspace{1mm}
-  \fnote{Or open http://127.0.0.1:50080/. Tests: \code{uv run pytest}. Two laptops: "Session checklist" in docs/running.md.}
+  \bignum[24]{800 of 800}{tokens agree across laptops}
+  \vspace{4mm}
+  \bignum[24]{0}{duplicate tokens after a kill}
+  \vspace{4mm}
+  \bignum[24]{28.9}{tokens/s at concurrency 8; one process: 81.4}
+  \vspace{6mm}
+  {\centering\small Right tokens, survives a stage kill, but \hl{slower than one process}\par}
+  \vfill
+  \fnote{How to run: README, Quick start.}
+  \note{On each host the pipeline gives exactly the tokens of one process, and across the laptops all 800 tokens agreed. It recovers from a killed stage with no duplicate tokens. For a 135M model over Wi-Fi it is slower than one process on Host A, because each token crosses the Wi-Fi twice. Moving layers to Host A raised throughput at concurrency 4 from 28.6 to 45.6 tokens/s at k = 8 (X9).}
 \end{frame}
 
 \end{document}
