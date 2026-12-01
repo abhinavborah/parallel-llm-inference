@@ -91,10 +91,10 @@
     Order, KV state, bounds & Checks per request, queue 8 \\
     Restart and replay & Supervisors, prompt replay \\
     Drop stale outputs & Fencing \\
-    Micro-batching (optional) & Not built \\
+    Micro-batching (optional) & Built; 30 to 55 tok/s (X8) \\
     \bottomrule
   \end{tabular}
-  \note{Topic 38. The model is SmolLM2-135M-Instruct, CPU fp32, greedy decoding, split at k = 15. It would fit on one laptop; we split it to show the distributed parts. Fencing uses request id, attempt, step and epoch. The gateway runs at most 14 requests, with an admission queue of 8, 8 credits for steps in flight, and a stage inbox of 16 messages per stream. Deadlines use the gateway clock only.}
+  \note{Topic 38. The model is SmolLM2-135M-Instruct, CPU fp32, greedy decoding, split at k = 15. It would fit on one laptop; we split it to show the distributed parts. Fencing uses request id, attempt, step and epoch. The gateway runs at most 14 requests, with an admission queue of 8, 8 credits for steps in flight, and a stage inbox of 16 messages per stream. Deadlines use the gateway clock only. Micro-batching (X8) runs up to B decode steps in one model call; it is off by default, and prompt and replay steps stay at batch 1.}
 \end{frame}
 
 \begin{frame}{Architecture}
@@ -157,7 +157,9 @@
         \end{axis}
       \end{tikzpicture}
   \end{columns}
-  \note{X1a: one host, fp32, batch 1; 50 prompts of 128 tokens times 5 splits (1, 7, 15, 22 and 29) is 250 comparisons of 16 new tokens each, maximum logit difference 0.0. X1b: 50 of 50 prompts, maximum logit difference 6.29e-05 against Host A and 3.05e-05 against Host B. This is agreement, not bit-exact equality, since arm64 and x86-64 differ in the low bits. X2: one process means Host A. Mean and standard deviation over 5 repeats of 32 requests, 0 ordering violations. Throughput rises 2.5 times from concurrency 1 to 8. Each token crosses the Wi-Fi twice, with a median round trip of 17.36 ms and p95 of 69.44 ms in one Host A probe, against a few milliseconds of compute per token. One concurrency 16 cell lost 14 of 32 requests when the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; its rerun completed 32 of 32 at 29.3 tokens/s.}
+  \vspace{1mm}
+  {\small 1.8x with micro-batching, B = 4 to 8 (X8)\par}
+  \note{X8: decode micro-batching on the two laptops, 16 requests at once, 128-token prompts, 32 new tokens, 3 repeats, 16 credits, so compared with its own B = 1, not with X2. Throughput 30.0 tok/s at B = 1, 47.3 at B = 2, 54.4 at B = 4, 55.1 at B = 8 (W = 0); TPOT p50 from 417 ms to about 174 ms; W above 0 gave no gain. 48 of 48 requests agree with B = 1 per setting (agreement, not exact equality); 0 failed and 0 ordering violations over 480 requests. One process on Host A: 93.7, 78.7, 132.3 and 202.6 tok/s at B = 1, 2, 4 and 8. X1a: one host, fp32, batch 1; 50 prompts of 128 tokens times 5 splits (1, 7, 15, 22 and 29) is 250 comparisons of 16 new tokens each, maximum logit difference 0.0. X1b: 50 of 50 prompts, maximum logit difference 6.29e-05 against Host A and 3.05e-05 against Host B. This is agreement, not bit-exact equality, since arm64 and x86-64 differ in the low bits. X2: one process means Host A. Mean and standard deviation over 5 repeats of 32 requests, 0 ordering violations. Throughput rises 2.5 times from concurrency 1 to 8. Each token crosses the Wi-Fi twice, with a median round trip of 17.36 ms and p95 of 69.44 ms in one Host A probe, against a few milliseconds of compute per token. One concurrency 16 cell lost 14 of 32 requests when the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; its rerun completed 32 of 32 at 29.3 tokens/s.}
 \end{frame}
 
 \begin{frame}{Failure recovery and fencing}
@@ -227,13 +229,12 @@
 
 \begin{frame}{Limitations}
   \begin{itemize}\setlength{\itemsep}{3mm}
-    \item No micro-batching
     \item Gateway is a single point of failure
     \item A stall of the link between the stages failed 14 of 32 requests in one X2 cell; no replay for a broken data link
     \item \#42: Host B paged under overload (306 disk faults) with the editor open; bounds held
     \item X6 on Stage 1 only; X7 one run per setting; one session on shared Wi-Fi
   \end{itemize}
-  \note{Without micro-batching we did not measure a batched single process, which could beat the pipeline. All timed results come from one session on 2026-12-01. Host B had other programs open and 0.57 GiB free at the X2 launch. The 5.0 s heartbeat timeout is tuned for this network. In the X2 cell, the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; no stage was declared dead, so nothing was replayed, and the rerun of that cell completed 32 of 32. In \#42, the worker's disk-fault count rose by 306 while Windows trimmed it under the memory pressure of the whole laptop; the worker stayed far below its budget. No port has authentication.}
+  \note{X8 ran from a draft pull request; the batch size each call got and Host B's peak RSS under batching were not recorded. A batched single process on Host A reached 202.6 tok/s at B = 8. All timed results come from one session on 2026-12-01. Host B had other programs open and 0.57 GiB free at the X2 launch. The 5.0 s heartbeat timeout is tuned for this network. In the X2 cell, the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; no stage was declared dead, so nothing was replayed, and the rerun of that cell completed 32 of 32. In \#42, the worker's disk-fault count rose by 306 while Windows trimmed it under the memory pressure of the whole laptop; the worker stayed far below its budget. No port has authentication.}
 \end{frame}
 
 \begin{frame}{Conclusion}

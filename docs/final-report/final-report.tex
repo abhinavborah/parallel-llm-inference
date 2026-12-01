@@ -425,6 +425,38 @@ off & 8 & 120 & 0  & 0.90 & 71115.61 & 58 \\
 \end{tabularx}
 \end{table}
 
+\subsection{X8: decode micro-batching}
+
+A stage can run up to $B$ waiting decode steps of different requests in one model call, waiting
+at most $W$~ms for more. It is off by default ($B = 1$, $W = 0$), and prompt and replay steps
+stay at batch 1. X8 ran on the two laptops from a draft pull request: 16 requests at once,
+128-token prompts, 32 new tokens, 3 repeats per setting and 16 credits, so its rows are compared
+with their own $B = 1$ and not with X2 (Table~\ref{tab:x8}). Throughput rose from 30.0 to
+55.1~tok/s and TPOT p50 fell from 417 to 174~ms. $B = 4$ and 8 are within each other's spread, and
+a window $W$ above 0 gave no gain.
+
+Every batched request gave the same greedy tokens as its $B = 1$ run (48 of 48 per setting). We
+call this agreement, since a batched call may sum in another order and the logits were not
+compared bit for bit. There were 0 failed requests and 0 ordering violations over 480 requests.
+One process on Host~A gains more from batching (202.6~tok/s at $B = 8$) and stays ahead of the
+pipeline.
+
+\begin{table}[!t]
+\caption{X8: throughput and TPOT p50 at $W = 0$; pipeline mean of 3 repeats, one process on Host~A one run}
+\label{tab:x8}
+\centering\footnotesize
+\begin{tabularx}{\columnwidth}{@{}rYYY@{}}
+\hline
+$B$ & Pipeline tok/s & Pipeline TPOT p50 ms & One process tok/s \\
+\hline
+1 & 30.0 & 417 & 93.7 \\
+2 & 47.3 & 232 & 78.7 \\
+4 & 54.4 & 177 & 132.3 \\
+8 & 55.1 & 174 & 202.6 \\
+\hline
+\end{tabularx}
+\end{table}
+
 \subsection{X9: capacity-aware split}
 
 A function chooses $k$ from each host's measured free memory and per-layer speed. From probes on
@@ -470,8 +502,8 @@ the even split; $K = 4$ is the chosen one.}
 \section{Limitations}
 
 \begin{itemize}
-\item Micro-batching, an optional clause, is not built, so the batched single process, which
-could beat the pipeline, is not measured.
+\item X8 ran from a draft pull request. The batch size each model call got is not recorded, only
+the setting, and Host~B's peak RSS under batching was not measured.
 \item The gateway is a single point of failure. It holds the token history, the request table
 and the epochs, with no durable log; only workers are restarted.
 \item Computation is at least once: a replay recomputes the prompt and every token already sent.
