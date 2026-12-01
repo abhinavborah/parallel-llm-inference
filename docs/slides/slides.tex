@@ -128,16 +128,16 @@
 \begin{frame}{Correct, but slower than one process}
   \begin{columns}[c,onlytextwidth]
     \column{0.40\textwidth}
-      \bignum[22]{250 of 250}{comparisons match exactly on each host (X1a)}
+      \bignum[22]{250 of 250}{comparisons match exactly on each host}
       \vspace{6mm}
-      \bignum[22]{800 of 800}{tokens agree across hosts (X1b)}
+      \bignum[22]{800 of 800}{tokens agree across hosts}
     \column{0.58\textwidth}
       \begin{tikzpicture}
         \begin{axis}[lecaxis,
           width=\linewidth, height=55mm,
           xmode=log, log basis x=2, xtick={1,2,4,8,16}, xticklabels={1,2,4,8,16},
           ymin=0, ymax=95,
-          xlabel={concurrency}, ylabel={tokens/s (X2)},
+          xlabel={concurrency}, ylabel={tokens/s},
           ymajorgrids,
           legend style={draw=none,fill=none,font=\scriptsize,at={(0.97,0.55)},anchor=east},
         ]
@@ -153,7 +153,7 @@
       \end{tikzpicture}
   \end{columns}
   \vspace{1mm}
-  {\small 1.8x with micro-batching, B = 4 to 8 (X8)\par}
+  {\small 1.8x with micro-batching, B = 4 to 8\par}
   \note{X8: decode micro-batching on the two laptops, 16 requests at once, 128-token prompts, 32 new tokens, 3 repeats, 16 credits, so compared with its own B = 1, not with X2. Throughput 30.0 tok/s at B = 1, 47.3 at B = 2, 54.4 at B = 4, 55.1 at B = 8 (W = 0); TPOT p50 from 417 ms to about 174 ms; W above 0 gave no gain. 48 of 48 requests agree with B = 1 per setting (agreement, not exact equality); 0 failed and 0 ordering violations over 480 requests. One process on Host A: 93.7, 78.7, 132.3 and 202.6 tok/s at B = 1, 2, 4 and 8. X1a: one host, fp32, batch 1; 50 prompts of 128 tokens times 5 splits (1, 7, 15, 22 and 29) is 250 comparisons of 16 new tokens each, maximum logit difference 0.0. X1b: 50 of 50 prompts, maximum logit difference 6.29e-05 against Host A and 3.05e-05 against Host B. This is agreement, not bit-exact equality, since arm64 and x86-64 differ in the low bits. X2: one process means Host A. Mean and standard deviation over 5 repeats of 32 requests, 0 ordering violations. Throughput rises 2.5 times from concurrency 1 to 8. Each token crosses the Wi-Fi twice, with a median round trip of 17.36 ms and p95 of 69.44 ms in one Host A probe, against a few milliseconds of compute per token. One concurrency 16 cell lost 14 of 32 requests when the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; its rerun completed 32 of 32 at 29.3 tokens/s.}
 \end{frame}
 
@@ -166,31 +166,31 @@
 \begin{frame}{Recovery in numbers}
   \begin{columns}[T,onlytextwidth]
     \column{0.5\textwidth}
-      \bignum{5587 ms}{mean recovery, Stage 1 killed (X5)}
+      \bignum{5587 ms}{mean recovery, Stage 1 killed}
       \vspace{6mm}
-      \bignum{9186 ms}{mean recovery, Stage 0 killed (X5)}
+      \bignum{9186 ms}{mean recovery, Stage 0 killed}
     \column{0.5\textwidth}
       \bignum{0}{duplicate tokens}
       \vspace{6mm}
-      \bignum{4 of 5}{repeats passed after 15 attempts (X6, Stage 1 only)}
+      \bignum{4 of 5}{stale-output repeats passed after 15 attempts, Stage 1 only}
   \end{columns}
   \vfill
-  \fnote{The X5 total also counts recomputing the tokens already sent, so its four parts do not add up to it.}
+  \fnote{The recovery total also counts recomputing the tokens already sent, so its four parts do not add up to it.}
   \note{X5: kill at token 20 of 64 with 4 requests in flight, 5 of 5 repeats passed per stage. Every request ended with the fault-free tokens, 0 duplicates and 0 divergences. Totals run from the last beat to the first new token. The four parts do not add up to the total, because the total also includes recomputing the tokens already sent. Parts in ms, Stage 1 then Stage 0: detection 328 and 323, respawn 674 and 4059, weight load 80 and 122, replay prefill 1252 and 1204. Host B's supervisor takes about 3.9 s to start a worker. X6 ran on Stage 1 only, since two Stage 0 workers would need about 1.4 GiB on Host B. 4 of 5 repeats passed after 15 attempts. In each passing repeat the resumed old Stage 1 sent 1 late output, and the gateway dropped it as stale\_attempt. In the failed attempts the suspended stage held no step, so it had nothing late to send. Recovery was correct in all 15.}
 \end{frame}
 
 \begin{frame}{Network cost and overload}
   \vspace{2mm}
-  \bignum{2304 B}{of activations per position (X3)}
+  \bignum{2304 B}{of activations per position}
   \vspace{5mm}
-  \bignum{2.268}{ms per token per ms of hop delay (X4)}
+  \bignum{2.268}{ms per token per ms of hop delay}
   {\footnotesize Checked fit, against nominal delay: CI 2.064 to 2.472, so it does not hold 2.0. Fit against the achieved hold: 2.086, which holds.\par}
   \vspace{5mm}
-  \bignum{32.1 s}{p99 with bounds on, 56 of 120 refused; 71.1 s with bounds off (X7)}
+  \bignum{32.1 s}{p99 with bounds on, 56 of 120 refused; 71.1 s with bounds off}
   \note{X3: 2304.10 to 2307.00 B per position on the Stage 0 to Stage 1 prefill, for prompt lengths 16, 128 and 512. Overhead is at most 51.0 B per message, against a 128 B bound. X4 at concurrency 1: two hops are delayed, so we expected a slope of 2.0. The checked fit against the nominal delay d gives 2.268, CI 2.064 to 2.472, so it does not hold 2.0. The real hold per message was longer than d, for example 54.7 ms at d = 50. The fit against the achieved hold gives 2.086, CI 1.920 to 2.252, which holds 2.0, but it was not the checked fit. At concurrency 4 the slope is 1.492, since pipelining hides part of the delay. X7: one run per setting, 120 requests at 1.61 requests/s, 2 times the measured capacity of 0.807. With queue 8 and 8 credits, 56 of 120 were refused at once and the queue peaked at 8. With the bound off, 0 were refused and the queue grew to 58.}
 \end{frame}
 
-\begin{frame}{Capacity-aware split (X9)}
+\begin{frame}{Capacity-aware split}
   \begin{columns}[c,onlytextwidth]
     \column{0.64\textwidth}
       \begin{tikzpicture}
@@ -225,9 +225,9 @@
 \begin{frame}{Limitations}
   \begin{itemize}\setlength{\itemsep}{3mm}
     \item Gateway is a single point of failure
-    \item A stall of the link between the stages failed 14 of 32 requests in one X2 cell; no replay for a broken data link
+    \item A stall of the link between the stages failed 14 of 32 requests in one throughput cell; no replay for a broken data link
     \item \#42: Host B paged under overload (306 disk faults) with the editor open; bounds held
-    \item X6 on Stage 1 only; X7 one run per setting; one session on shared Wi-Fi
+    \item Stale outputs tested on Stage 1 only; overload one run per setting; one session on shared Wi-Fi
   \end{itemize}
   \note{The batch size each call got and Host B's peak RSS under batching were not recorded. A batched single process on Host A reached 202.6 tok/s at B = 8. All timed results come from one session on 2026-12-01. Host B had other programs open and 0.57 GiB free at the X2 launch. The 5.0 s heartbeat timeout is tuned for this network. In the X2 cell, the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; no stage was declared dead, so nothing was replayed, and the rerun of that cell completed 32 of 32. In \#42, the worker's disk-fault count rose by 306 while Windows trimmed it under the memory pressure of the whole laptop; the worker stayed far below its budget. No port has authentication.}
 \end{frame}

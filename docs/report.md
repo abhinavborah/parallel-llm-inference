@@ -302,6 +302,21 @@ On 2026-12-01 the rule was not fully kept on Host B. Both laptops were on the ch
 
 ## 9. Results
 
+The experiments carry short labels that match the code (`pllm.x1a` to `pllm.x9`) and the issues:
+
+| ID | Experiment | Measures | Main setting |
+|---|---|---|---|
+| X1a | Split against one process | token and logit equality on one host | splits 1, 7, 15, 22, 29 |
+| X1b | Agreement across the laptops | tokens against each host's reference | split 15, 50 prompts |
+| X2 | Throughput against concurrency | tokens/s, TTFT | concurrency 1 to 16 |
+| X3 | Bytes per hop | bytes per position and per message | prompts of 16, 128, 512 tokens |
+| X4 | Latency against injected delay | TPOT slope against delay | delay 0 to 50 ms per hop |
+| X5 | Crash recovery | recovery time, output correctness | kill at token 20 of 64 |
+| X6 | Stale outputs after a pause | late outputs dropped | Stage 1 suspended |
+| X7 | Overload with bounds on and off | queue depth, p99, refusals | 120 requests at 2x capacity |
+| X8 | Micro-batching | tokens/s, TPOT | batch size 1 to 8 |
+| X9 | Capacity-aware split | tokens/s, Host B memory | k = 15, 11, 8, 4 |
+
 Each subsection gives the expectation stated before the run, the command and the result. Plots of X2, X4 and X9 are in the IEEE version (`docs/final-report/final-report.pdf`, Figs. 4 to 6), drawn from the tables below.
 
 ### 9.1 X1a: the split against the single process (Member B)
