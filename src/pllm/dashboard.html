@@ -5,67 +5,143 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pllm dashboard</title>
 <style>
+/* One accent (cobalt) for actions and running work; green only for alive and done; red only
+   for dead, failed and faults. Radius: 6px for panels, fields and buttons, 3px for badges. */
 :root {
-  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f27; --muted: #5b6475; --line: #d9dde5;
-  --accent: #2b59c3; --ok: #1d7a46; --bad: #b3261e; --warn: #8a5a00;
-  --ok-bg: #e3f4ea; --bad-bg: #fbe6e4; --warn-bg: #fff1d6; --idle-bg: #eceef3;
+  color-scheme: light dark;
+  --bg: #f3f4f6; --panel: #ffffff; --sunk: #f7f8fa; --line: #dcdfe5; --line-strong: #c4c8d0;
+  --ink: #14171c; --muted: #5a606b;
+  --accent: #2a54c2; --accent-ink: #ffffff; --accent-bg: #e7edfa;
+  --ok: #17703f; --ok-bg: #e4f2ea;
+  --bad: #b3261e; --bad-bg: #fbe9e7; --bad-line: #e8b4ae;
+  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #12151b; --panel: #1b2029; --ink: #e8ebf2; --muted: #9aa4b8; --line: #2c3340;
-    --accent: #7ea6ff; --ok: #6ccf97; --bad: #ff8f87; --warn: #f0c36a;
-    --ok-bg: #173324; --bad-bg: #3b1d1b; --warn-bg: #3a2d10; --idle-bg: #262c38;
+    --bg: #101216; --panel: #171a1f; --sunk: #1d2127; --line: #2a2f37; --line-strong: #3a404a;
+    --ink: #e6e8ec; --muted: #9ba2ae;
+    --accent: #8eadff; --accent-ink: #0e1424; --accent-bg: #1b2440;
+    --ok: #5ccc8c; --ok-bg: #132a1d;
+    --bad: #ff8b80; --bad-bg: #36191a; --bad-line: #6b2b29;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1100px; margin: 0 auto; padding: 16px; }
-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; margin-bottom: 12px; }
-h1 { font-size: 20px; margin: 0; }
-h2 { font-size: 13px; margin: 20px 0 8px; text-transform: uppercase; letter-spacing: .06em;
-  color: var(--muted); }
-.conn { font-size: 13px; padding: 2px 10px; border-radius: 999px; background: var(--idle-bg); }
-.conn[data-up="true"] { background: var(--ok-bg); color: var(--ok); }
-.conn[data-up="false"] { background: var(--bad-bg); color: var(--bad); }
-.grid { display: grid; gap: 12px; }
-.stages { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-.tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-.requests { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-.card h3 { margin: 0 0 6px; font-size: 15px; display: flex; justify-content: space-between;
-  align-items: center; gap: 8px; }
-.badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
-  background: var(--idle-bg); color: var(--muted); }
+  font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+main { max-width: 1200px; margin: 0 auto; padding: 0 24px 32px; }
+
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 16px; padding: 18px 0; margin-bottom: 8px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 19px; font-weight: 650; letter-spacing: -0.01em; margin: 0; }
+h2 { font-size: 15px; font-weight: 600; margin: 28px 0 10px; color: var(--ink); }
+section > h2:first-child { margin-top: 24px; }
+
+/* connection: a dot that carries real state, then the words */
+.conn { font-size: 14px; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
+.conn::before { content: ""; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--line-strong); }
+.conn[data-up="true"] { color: var(--ok); }
+.conn[data-up="true"]::before { background: var(--ok); }
+.conn[data-up="false"] { color: var(--bad); }
+.conn[data-up="false"]::before { background: var(--bad); }
+
+.grid { display: grid; gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 16px; }
+.card h3 { margin: 0 0 10px; font-size: 18px; font-weight: 600; display: flex;
+  justify-content: space-between; align-items: center; gap: 8px; }
+
+.badge { font-size: 12px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 3px; background: var(--sunk); color: var(--muted);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
 .badge[data-state="alive"], .badge[data-state="done"] { background: var(--ok-bg); color: var(--ok); }
+.badge[data-state="running"] { background: var(--accent-bg); color: var(--accent); }
 .badge[data-state="dead"], .badge[data-bad="true"] { background: var(--bad-bg); color: var(--bad); }
-.badge[data-state="running"] { background: var(--warn-bg); color: var(--warn); }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 8px; }
+
+/* stages: two panels side by side, the left edge shows the state */
+.stages { grid-template-columns: 1fr 1fr; }
+#stages > .card { border-left: 4px solid var(--line-strong); padding: 18px 20px; }
+#stages > .card:has(.badge[data-state="alive"]) { border-left-color: var(--ok); }
+#stages > .card:has(.badge[data-state="dead"]) { border-left-color: var(--bad);
+  background: var(--bad-bg); }
+#stages .card h3 { font-size: 20px; margin-bottom: 14px; }
+#stages .badge { font-size: 14px; padding: 4px 10px; }
+#stages .badge[data-state="dead"] { background: var(--bad); color: var(--bg); }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0 0 16px;
+  font-size: 15px; align-items: baseline; }
 dt { color: var(--muted); }
 dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tile .value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.tile .label { color: var(--muted); font-size: 13px; }
-.tile[data-bad="true"] .value { color: var(--bad); }
-button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--panel); color: var(--ink); cursor: pointer; }
-button:hover { border-color: var(--accent); }
+#stages dd:first-of-type { font-size: 26px; font-weight: 600; line-height: 1.1; }
+#stages dd:nth-of-type(2) { font-family: var(--mono); font-size: 14px; }
+
+/* counters: one panel split by hairlines, not eight boxes */
+.tiles { grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line);
+  border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.card.tile { border: 0; border-radius: 0; padding: 14px 18px 16px;
+  display: flex; flex-direction: column-reverse; justify-content: flex-end; gap: 2px; }
+.tile .value { font-size: 30px; font-weight: 600; line-height: 1.15; letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums; }
+.tile .label { color: var(--muted); font-size: 14px; }
+.tile[data-bad="true"] { background: var(--bad-bg); }
+.tile[data-bad="true"] .value, .tile[data-bad="true"] .label { color: var(--bad); }
+
+/* controls */
+button { font: inherit; font-size: 15px; font-weight: 550; height: 38px; padding: 0 16px;
+  border-radius: 6px; border: 1px solid var(--line-strong); background: var(--panel);
+  color: var(--ink); cursor: pointer; white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease; }
+button:hover { border-color: var(--ink); }
+button:active { transform: translateY(1px); }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.danger { color: var(--bad); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.primary:hover { border-color: var(--accent); filter: brightness(0.92); }
+button.danger { color: var(--bad); border-color: var(--bad-line); }
+button.danger:hover { background: var(--bad-bg); border-color: var(--bad); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-input[type=text], input[type=number] { font: inherit; padding: 6px 10px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-input[type=text] { flex: 1 1 280px; min-width: 0; }
-input[type=number] { width: 5.5em; }
-label { color: var(--muted); }
-.stream { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 2.9em;
-  max-height: 11em; overflow: auto; font-family: ui-monospace, "Cascadia Mono", Menlo, monospace;
-  font-size: 13px; }
-.stream .dup { color: var(--bad); font-weight: 600; }
-.meta { color: var(--muted); font-size: 12px; }
-#message { min-height: 1.4em; margin: 8px 0 0; color: var(--muted); }
-#message[data-bad="true"] { color: var(--bad); }
-footer { margin-top: 24px; color: var(--muted); font-size: 13px; }
+
+.send { display: grid; grid-template-columns: 1fr 8em; gap: 12px; align-items: end; }
+.field { display: grid; gap: 6px; min-width: 0; }
+label { color: var(--muted); font-size: 14px; }
+input[type=text], input[type=number] { font: inherit; height: 42px; padding: 0 12px;
+  border-radius: 6px; border: 1px solid var(--line-strong); background: var(--panel);
+  color: var(--ink); width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.actions { margin-top: 14px; }
+#message { min-height: 1.5em; margin: 12px 0 0; color: var(--muted); font-size: 15px; }
+#message[data-bad="true"] { color: var(--bad); font-weight: 550; }
+
+/* streamed answers */
+.requests { grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+#requests > .card { padding: 12px 14px 14px; border-left: 3px solid var(--line); }
+#requests > .card:has(.badge[data-state="running"]) { border-left-color: var(--accent); }
+#requests > .card:has(.badge[data-bad="true"]) { border-left-color: var(--bad); }
+#requests .card h3 { font-family: var(--mono); font-size: 13px; font-weight: 500;
+  color: var(--muted); margin-bottom: 6px; }
+#requests:empty { display: block; }
+#requests:empty::before { content: "No requests yet. Send a prompt to see its answer stream here.";
+  display: block; padding: 20px; border: 1px dashed var(--line-strong); border-radius: 6px;
+  color: var(--muted); font-size: 15px; }
+.stream { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 3em;
+  max-height: 11em; overflow: auto; font-family: var(--mono); font-size: 14px; line-height: 1.55; }
+.stream .dup { color: var(--bad); background: var(--bad-bg); font-weight: 650; border-radius: 2px; }
+.meta { color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere; }
+
+footer { margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line);
+  color: var(--muted); font-size: 13px; }
+
+@media (max-width: 860px) {
+  .tiles { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 720px) {
+  main { padding: 0 16px 24px; }
+  .stages { grid-template-columns: 1fr; }
+  .send { grid-template-columns: 1fr; }
+  .requests { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+  button:active { transform: none; }
+}
 </style>
 </head>
 <body>
@@ -75,30 +151,42 @@ footer { margin-top: 24px; color: var(--muted); font-size: 13px; }
   <span id="conn" class="conn" data-up="" role="status">connecting</span>
 </header>
 
+<section>
 <h2>Stages</h2>
 <div class="grid stages" id="stages"></div>
+</section>
 
+<section>
 <h2>System</h2>
 <div class="grid tiles" id="tiles"></div>
+</section>
 
+<section>
 <h2>Send</h2>
 <div class="card">
-  <div class="row">
-    <input type="text" id="prompt" value="The capital of France is" maxlength="2000"
-      aria-label="Prompt">
-    <label for="max">tokens</label>
-    <input type="number" id="max" value="16" min="1" max="64">
+  <div class="send">
+    <div class="field">
+      <label for="prompt">Prompt</label>
+      <input type="text" id="prompt" value="The capital of France is" maxlength="2000">
+    </div>
+    <div class="field">
+      <label for="max">Max tokens</label>
+      <input type="number" id="max" value="16" min="1" max="64">
+    </div>
   </div>
-  <div class="row" style="margin-top:8px">
+  <div class="row actions">
     <button class="primary" data-mode="one">Send</button>
     <button data-mode="eight">Send 8 at once</button>
     <button data-mode="flood" title="Starts __FLOOD__ requests, more than the gateway runs and queues">Flood (__FLOOD__)</button>
   </div>
   <p id="message" role="status" aria-live="polite"></p>
 </div>
+</section>
 
+<section>
 <h2>Requests</h2>
 <div class="grid requests" id="requests"></div>
+</section>
 
 <footer>A demo aid. Reported numbers come from the scripts that read the metrics files,
 never from this page.</footer>
