@@ -310,7 +310,7 @@ Expectation: 100 percent exact token match on each host at every split, batch 1,
 
 Result: on both hosts, 250 of 250 exact token match (50 prompts of 128 tokens x splits 1, 7, 15, 22, 29, 16 new tokens) and a maximum logit difference of 0.0 over the full vocabulary (#17). Host A: commit cb385cd, 6 threads, 2026-11-09. Host B: commit 86b3436, 3 threads, 2026-11-26, other programs not all closed.
 
-Host B rerun for X1b on 2026-12-01: `uv run python -m pllm.x1a smollm2-135m --threads 6 --length 128`, record `20261201T085427584263Z-x1a.json` (commit 73ddae9). 250 of 250 comparisons matched, maximum logit difference 0.0, splits 1, 7, 15, 22, 29. Host A's reference for X1b is `20261109T130459888557Z-x1a.json` (6 threads, length 128, commit cb385cd). Results: #55.
+Host B rerun for X1b on 2026-12-01: `uv run python -m pllm.x1a smollm2-135m --threads 6 --length 128`, record `20261201T085427584263Z-x1a.json` (commit 73ddae9). 250 of 250 comparisons matched, maximum logit difference 0.0, splits 1, 7, 15, 22, 29. Host A's reference for X1b is `20261109T130459888557Z-x1a.json` (6 threads, length 128, commit cb385cd). Host A rerun on 2026-12-01 at 73ddae9: record `20261201T134615801035Z-x1a.json`, 250 of 250 matched, maximum logit difference 0.0; its 50 reference sequences equal those of the 2026-11-09 record (same reference checksum) and agree with Host B's on 50 of 50 prompts. Results: #55 and #17.
 
 ### 9.2 X1b: agreement across the laptops (Member B)
 
