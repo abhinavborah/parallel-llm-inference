@@ -365,6 +365,49 @@ logits equal the single-process reference (tested with small random models).
 - Text is decoded per token, holding back a token that ends inside a character until the
   next one completes it (up to four tokens), so a `Token` can carry empty text.
 
+## Decode micro-batching
+
+Off by default (R5.7, R5.8, issue #40). The gateway's `--max-batch B` and
+`--batch-window-ms W` (passed through `pllm.launch`) travel as gRPC metadata `pllm-batch` on
+the Steps stream to Stage 0, which copies it onto its stream to Stage 1; the schema does not
+change and a stream without it runs as before. A stage that has taken a decode step (one
+position, not a replay, no hop delay hold) keeps taking decode steps of other requests from
+its inbox until it holds B or W ms have passed (W = 0: only what is already waiting), then
+runs them in one call (`LayerStack.run_layers_batch`): the linear layers on the whole batch,
+attention over keys and values padded to the longest request with a mask past each request's
+own position. Each request keeps its own KV cache. A prompt, a replay prefill or a replay step
+ends the batch and runs alone at batch 1, then batching resumes, so replay and the fault runs
+(X5, X6) stay at batch 1. Every message of a batch passes the order, deadline, fencing and
+cache checks on its own.
+
+A batched call may sum in another order than batch 1, so batched output is reported as
+agreement with batch 1 (same tokens, close logits), never as exact equality.
+
+For X8 the gateway runs with `--batch-control` and reads `B W` from `runs/batch` at run
+time; on a change it ends its Stage 0 stream, so the next step opens one with the new
+setting, and acks in `runs/batch.gateway`. Host B starts once. `pllm.x8` sweeps B in 1, 2,
+4, 8 and W in 0, 2, 5 ms over 16 concurrent requests, and `--single-process` gives the X2
+upper bound on Host A.
+
+Host B memory: no change at B = 1. A batch adds, per layer and only during the call, the
+zero-padded keys and values (key-value heads) and their copies expanded to the query heads,
+alive together: 2 x cells x head_dim x 4 bytes x (kv_heads + heads), where cells is B x (the
+highest position in the batch + 1). For SmolLM2 (3 and 9 heads, head_dim 64) that is 6,144
+bytes per cell: about 7.5 MiB at B = 8 and 160 positions (the X8 load). Padding follows the
+longest request, and the context allows 8192 positions, so without a bound B = 14 could pad to
+about 700 MiB. `pllm.batching` therefore caps a batch at MAX_BATCH_CELLS = 8192 cells (a step
+that would pass it starts the next batch) and B at 16: the worst case for SmolLM2 is 48 MiB,
+inside Stage 0's room under the 0.7 GiB budget (518.7 MiB lifetime peak at k = 15 in X9), so
+the budget stays 0.7 GiB. For Qwen3-0.6B (8 and 16 heads, head_dim 128) the same cap is
+192 MiB. These are estimates from the shapes, not measurements; Host B's memory was not
+sampled during X8.
+
+```
+uv run python -m pllm.launch smollm2-135m --roles gateway stage1 --batch-control
+uv run python -m pllm.x8 smollm2-135m --metrics runs/<gateway>.metrics.jsonl
+uv run python -m pllm.x8 smollm2-135m --single-process --threads 6
+```
+
 ## Metrics
 
 The gateway always writes one JSON-lines file per run, to `runs/<utc>-gateway.metrics.jsonl`,

@@ -97,6 +97,9 @@ request at the cap holds about 180 MiB of Stage 0 cache for SmolLM2 (8192 positi
 about 4.4 GiB for Qwen3-0.6B (40960 positions), more than Host B has; admission by Host B's
 KV budget (R5.3, below) bounds the sum. Equality under concurrency rests on each stage
 handling its stream one step at a time: requests never share a model call within a stage.
+Decode micro-batching (--max-batch, --batch-window-ms, --batch-control; pllm.batching) is
+off by default; when on, decode steps of different requests share a model call, and their
+results agree with batch 1 but are not claimed equal.
 One long prefill at a stage delays every other request's next step there (head-of-line
 blocking). Each Generate
 holds a server thread for its life, so serve() caps running requests at max_workers -
@@ -169,7 +172,7 @@ from pathlib import Path
 
 import grpc
 
-from pllm import config, faults, metrics, prompts, runrecord, wire
+from pllm import batching, config, faults, metrics, prompts, runrecord, wire
 from pllm.control import Registration, Registry, expected_model, load_ns_of
 from pllm.detection import HEARTBEAT_TIMEOUT_SECONDS, STEP_TIMEOUT_SECONDS, Detector
 from pllm.heartbeat import HEARTBEAT_SECONDS
@@ -247,14 +250,16 @@ class Link:
     the messages behind it are not held up.
     """
 
-    def __init__(self, addr: str, epoch: int, options, delayed: bool = False):
-        self.addr, self.epoch = addr, epoch
+    def __init__(self, addr: str, epoch: int, options, delayed: bool = False, batch=(1, 0.0)):
+        self.addr, self.epoch, self.batch = addr, epoch, batch
         self.channel = grpc.insecure_channel(addr, options=options)
         self.outbox: queue.Queue = queue.Queue()
         self.ended = False
         self.delayed = delayed
         messages = self._released() if delayed else _drain(self.outbox)
-        self.call = protocol_pb2_grpc.StageStub(self.channel).Steps.future(messages)
+        self.call = protocol_pb2_grpc.StageStub(self.channel).Steps.future(
+            messages, metadata=batching.to_metadata(*batch)
+        )
 
     def send(self, message, hold: faults.HopDelay | None = None) -> None:
         if self.delayed:
@@ -325,6 +330,9 @@ class Gateway(
 
     recorder = metrics.Recorder()  # writes nothing; main sets a real one, like max_running
     hop_delay: faults.HopDelay | None = None  # None: off; main sets it for X4 (pllm.faults)
+    # Decode micro-batching (B, W ms) for the stages, sent on the Stage 0 stream
+    # (pllm.batching); (1, 0.0) is off. A change takes effect on the next stream opened.
+    batch: tuple[int, float] = (1, 0.0)
 
     def __init__(
         self,
@@ -751,12 +759,17 @@ class Gateway(
         entry = self.registry.stages[0]
         with self._lock:
             link = self._link
-            moved = link is not None and (link.addr, link.epoch) != (entry.addr, entry.epoch)
+            moved = link is not None and (link.addr, link.epoch, link.batch) != (
+                entry.addr,
+                entry.epoch,
+                self.batch,
+            )
             if link is None or link.failure() or moved:
                 if link is not None:
                     link.end()
                     self._retired.append(link)
-                link = Link(entry.addr, entry.epoch, self.options, self.hop_delay is not None)
+                delayed = self.hop_delay is not None
+                link = Link(entry.addr, entry.epoch, self.options, delayed, self.batch)
                 self._link = link
             done = {old: old.call.done() for old in self._retired}
             self._retired = [old for old, ended in done.items() if not ended]
@@ -1551,6 +1564,25 @@ def main(argv: list[str] | None = None) -> None:
         help="delay each step sent to Stage 0 by the ms in runs/hop_delay_ms (X4, pllm.x4)",
     )
     parser.add_argument(
+        "--max-batch",
+        type=int,
+        default=1,
+        metavar="B",
+        help="decode steps the stages may run in one call (default 1: no micro-batching)",
+    )
+    parser.add_argument(
+        "--batch-window-ms",
+        type=float,
+        default=0.0,
+        metavar="W",
+        help="how long a stage waits to fill a batch (default 0: only what is waiting)",
+    )
+    parser.add_argument(
+        "--batch-control",
+        action="store_true",
+        help="read the micro-batch setting 'B W' from runs/batch at run time (X8, pllm.x8)",
+    )
+    parser.add_argument(
         "--no-kv-admission",
         action="store_true",
         help="admit requests without checking Host B's KV budget (R5.3 off)",
@@ -1562,6 +1594,10 @@ def main(argv: list[str] | None = None) -> None:
             f"--heartbeat-timeout must be below the keepalive timeout "
             f"({wire.KEEPALIVE_TIMEOUT_SECONDS} s)"
         )
+    try:
+        batch = batching.check(args.max_batch, args.batch_window_ms)
+    except ValueError as err:
+        parser.error(str(err))
     model_dir = MODELS_DIR / args.model
     try:
         hosts = config.load()
@@ -1628,6 +1664,18 @@ def main(argv: list[str] | None = None) -> None:
             kv_per_position,
             kv_budget // kv_per_position,
         )
+    gateway.batch = batch
+    if batch != (1, 0.0) or args.batch_control:
+        recorder.event({"event": "batch", "t_ns": recorder.now(), "b": batch[0], "w_ms": batch[1]})
+    if args.batch_control:
+
+        def set_batch(max_batch: int, window_ms: float) -> None:
+            with gateway._lock:  # the next step opens a stream with the new setting
+                gateway.batch = (max_batch, window_ms)
+            event = {"event": "batch", "t_ns": recorder.now(), "b": max_batch, "w_ms": window_ms}
+            recorder.event(event)
+
+        batching.BatchControl(set_batch).start(threading.Event())  # a daemon thread
     if args.hop_delay_control:
 
         def apply(hold: faults.HopDelay) -> None:

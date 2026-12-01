@@ -96,6 +96,13 @@ class StageWorker:
         self.delay()
         return self.stage.forward(inputs, start_pos, cache)
 
+    def step_batch(
+        self, inputs: list[torch.Tensor], positions: list[int], caches: list[KVCache]
+    ) -> torch.Tensor:
+        """Run several decode steps in one call: the delay, called once, then the stage."""
+        self.delay()
+        return self.stage.forward_batch(inputs, positions, caches)
+
 
 def stage_layers(
     model_dir: Path, model: str, stage: int, split_point: int | None = None

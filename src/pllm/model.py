@@ -134,6 +134,66 @@ class LayerStack:
             )
         return x
 
+    @torch.inference_mode()
+    def run_layers_batch(
+        self, x: torch.Tensor, positions: list[int], caches: list[KVCache]
+    ) -> torch.Tensor:
+        """Run one decode position per request, rows of x shaped (batch, hidden), through
+        these layers in one call (micro-batching, R5.7).
+
+        Row r is at position positions[r] and uses caches[r], which is truncated there
+        first, as in run_layers. The linear layers run on the whole batch; for attention
+        the keys and values are padded to the longest row with a mask past each row's own
+        position, so a row never sees padding or another request. Batched kernels may sum
+        in another order than batch 1, so results agree with run_layers, not bit for bit.
+        """
+        if not len(x) == len(positions) == len(caches):
+            raise ValueError("one position and one cache per row")
+        for pos, cache in zip(positions, caches, strict=True):
+            if not 0 <= pos <= len(cache):
+                raise ValueError(f"start_pos {pos} outside cache of length {len(cache)}")
+        cos, sin = self._rope(torch.tensor(positions))
+        for i, layer in enumerate(self.layers):
+            h = rms_norm(x, layer.attn_norm, self.config)
+            x = x + self._attention_batch(i, layer, h, cos, sin, positions, caches)
+            h = rms_norm(x, layer.mlp_norm, self.config)
+            x = x + F.linear(
+                F.silu(F.linear(h, layer.w_gate)) * F.linear(h, layer.w_up), layer.w_down
+            )
+        return x
+
+    def _attention_batch(self, i, layer, x, cos, sin, positions, caches) -> torch.Tensor:
+        cfg = self.config
+        b = x.shape[0]
+        # (batch, heads, 1, head_dim): one new position per row
+        q = F.linear(x, layer.wq).view(b, cfg.num_heads, 1, cfg.head_dim)
+        k = F.linear(x, layer.wk).view(b, cfg.num_kv_heads, 1, cfg.head_dim)
+        v = F.linear(x, layer.wv).view(b, cfg.num_kv_heads, 1, cfg.head_dim)
+        if cfg.qk_norm:
+            q = rms_norm(q, layer.q_norm, cfg)
+            k = rms_norm(k, layer.k_norm, cfg)
+        c, s = cos[:, None, None, :], sin[:, None, None, :]
+        q = q * c + _rotate_half(q) * s
+        k = k * c + _rotate_half(k) * s
+
+        width = max(positions) + 1
+        keys = x.new_zeros(b, cfg.num_kv_heads, width, cfg.head_dim)
+        values = x.new_zeros(b, cfg.num_kv_heads, width, cfg.head_dim)
+        for r, (pos, cache) in enumerate(zip(positions, caches, strict=True)):
+            row_k = torch.cat((cache.keys[i][:, :pos], k[r]), dim=1)
+            row_v = torch.cat((cache.values[i][:, :pos], v[r]), dim=1)
+            cache.keys[i], cache.values[i] = row_k, row_v
+            keys[r, :, : pos + 1], values[r, :, : pos + 1] = row_k, row_v
+
+        group = cfg.num_heads // cfg.num_kv_heads
+        keys = keys.repeat_interleave(group, dim=1)
+        values = values.repeat_interleave(group, dim=1)
+        scores = torch.matmul(q, keys.transpose(2, 3)) * cfg.head_dim**-0.5
+        past = torch.arange(width)[None, :] > torch.tensor(positions)[:, None]  # padding
+        scores = scores.masked_fill(past[:, None, None, :], float("-inf"))
+        out = torch.matmul(torch.softmax(scores, dim=-1), values)  # (batch, heads, 1, dim)
+        return F.linear(out.reshape(b, cfg.num_heads * cfg.head_dim), layer.wo)
+
     def new_cache(self) -> KVCache:
         return KVCache(self.config, len(self.layers))
 
@@ -198,6 +258,15 @@ class Model(LayerStack):
         so start_pos may not be past the end of the cache.
         """
         x = self.run_layers(self.embed[tokens], start_pos, cache)
+        return F.linear(rms_norm(x, self.norm, self.config), self.lm_head)
+
+    @torch.inference_mode()
+    def forward_batch(
+        self, tokens: torch.Tensor, positions: list[int], caches: list[KVCache]
+    ) -> torch.Tensor:
+        """One decode token per request in one call; logits shaped (batch, vocab). Agrees
+        with forward on each request alone, not bit for bit (run_layers_batch)."""
+        x = self.run_layers_batch(self.embed[tokens], positions, caches)
         return F.linear(rms_norm(x, self.norm, self.config), self.lm_head)
 
 

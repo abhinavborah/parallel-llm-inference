@@ -19,7 +19,7 @@ from collections.abc import Iterable, Sequence
 
 import psutil
 
-from pllm import config, faults, netcheck, runrecord
+from pllm import batching, config, faults, netcheck, runrecord
 from pllm.models import MODELS_DIR, PINNED
 
 log = logging.getLogger("pllm.launch")
@@ -192,6 +192,21 @@ def main(argv: Sequence[str] | None = None) -> None:
         action="store_true",
         help="passed to the gateway: admit requests without checking Host B's KV budget",
     )
+    parser.add_argument(
+        "--max-batch",
+        metavar="B",
+        help="passed to the gateway: decode steps a stage may run in one call (default 1)",
+    )
+    parser.add_argument(
+        "--batch-window-ms",
+        metavar="W",
+        help="passed to the gateway: how long a stage waits to fill a batch (default 0)",
+    )
+    parser.add_argument(
+        "--batch-control",
+        action="store_true",
+        help="X8: the gateway takes its micro-batch setting from runs/batch (pllm.x8)",
+    )
     args = parser.parse_args(argv)
     if args.threads is not None and args.threads < 1:
         parser.error("--threads must be at least 1")
@@ -212,6 +227,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         gateway_args += ["--credits", str(args.credits)]
     if gateway_args and "gateway" not in args.roles:
         parser.error("--admission-queue and --credits need the gateway role on this laptop")
+    batch_args = []
+    if args.max_batch is not None:
+        batch_args += ["--max-batch", args.max_batch]
+    if args.batch_window_ms is not None:
+        batch_args += ["--batch-window-ms", args.batch_window_ms]
+    if args.batch_control:
+        batch_args.append("--batch-control")
+    if batch_args and "gateway" not in args.roles:
+        parser.error("the micro-batch flags need the gateway role on this laptop")
+    gateway_args += batch_args
     try:
         hosts = config.load()
         split = config.split_point(args.model) if args.split_point is None else args.split_point
@@ -259,6 +284,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             held = [faults.held_path(control, name) for name in faults.CONTROLLED]
             for path in (control, *faults.ack_paths(control), *held):
                 path.unlink(missing_ok=True)
+        if args.batch_control:  # start unbatched: a file left by an earlier run is removed
+            batching.BATCH_FILE.unlink(missing_ok=True)
+            faults.ack_path(batching.BATCH_FILE, "gateway").unlink(missing_ok=True)
         power = rec["power"]
         log.info(
             "network %s, available memory %.2f GiB, power %s",
