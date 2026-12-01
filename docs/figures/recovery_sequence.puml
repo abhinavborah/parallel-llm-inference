@@ -1,0 +1,46 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam NoteBackgroundColor #F2F2F2
+skinparam ParticipantBackgroundColor #E6E6E6
+skinparam RectangleBackgroundColor #F2F2F2
+skinparam ActorBackgroundColor #E6E6E6
+skinparam dpi 200
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam sequenceMessageAlign center
+hide footbox
+
+participant "Gateway" as g
+participant "Stage 0" as s0
+participant "Stage 1\nold, epoch e" as old
+participant "Supervisor A" as sup
+participant "Stage 1\nnew, epoch e+1" as new
+
+note over g, old : request rid at attempt a, steps 0 to 19 sent to the client
+
+== Failure and detection ==
+old -> old : killed, or suspended
+g ->x old : heartbeat stream breaks (stream_break)\nor no Beat for 5.0 s (heartbeat_timeout)
+note over g : epoch e declared dead, never revived\nattempt of every request: a + 1
+
+== Respawn and re-registration ==
+sup -> new : respawn worker
+note over new : load layers 15 to 29
+new -> g : Register(stage 1, layers, weights sha256)
+g -> new : epoch e+1
+g -> s0 : RouteUpdate(stage 1 = new, epoch e+1)
+
+== Replay ==
+g -> s0 : Steps(rid, attempt a+1, step 0,\nstart_pos 0, prompt, replay flag)
+s0 -> new : Steps(rid, attempt a+1, activations)
+new -> g : Push(rid, attempt a+1, step 0)
+note over g : replayed steps 0 to 19 compared with history,\nnot sent to the client again
+g -> s0 : one single-token Steps per token already sent
+note over g : step 20 onward goes to the client as usual
+
+== Late output of the old incarnation ==
+old -> old : resumed
+old -> g : Push(rid, attempt a, step k, epoch e)
+note over g #lightgray : dropped as stale (stale_attempt or stale_epoch)\nclient gets each step once
+@enduml
