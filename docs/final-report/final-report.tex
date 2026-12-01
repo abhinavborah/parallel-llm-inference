@@ -20,7 +20,6 @@
 \renewcommand{\arraystretch}{1.15}
 \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
 
-% Member B details: fill in before submission.
 \newcommand{\memberBname}{Metta Venkata Ramana Murthy}
 \newcommand{\memberBmail}{metta.murthy@students.iiit.ac.in}
 
@@ -32,7 +31,6 @@
 \begin{tabular}{@{}c@{\hspace{2.5em}}c@{}}
 \normalsize Abhinav Borah & \normalsize \memberBname\\
 \footnotesize\mail{abhinav.borah@students.iiit.ac.in} & \footnotesize\mail{\memberBmail}\\
-\footnotesize Host A (macOS) & \footnotesize Host B (Windows), GitHub \code{murthymetta2002}\\
 \multicolumn{2}{c}{\footnotesize IIIT Hyderabad}
 \end{tabular}}
 
@@ -61,24 +59,24 @@ repeats spread from 25.9 to 55.1.}
 
 \section{Introduction}
 
-The course spec, topic 38~\cite{spec}, asks for pipeline inference of a small language model
-across two worker processes. Layers are split between the workers and activations travel over
-RPC. Per-request ordering and KV-cache state must hold. Bounded queues, timeouts and optional
-micro-batching keep the stages busy. A failed worker is restarted and the prompt is replayed to
-rebuild its state, and stale outputs are dropped by request and step identifiers. The output is
-compared with single-process inference, and the report gives token latency, throughput and
-transferred bytes.
+Topic 38 of the course spec~\cite{spec} asks for pipeline inference of a small language model
+across two worker processes. The layers are split between the workers, and activations travel
+over RPC. Each request must keep its order and its KV-cache state. Bounded queues, timeouts and
+optional micro-batching should keep both stages busy. When a worker fails, it is restarted and
+the prompt is replayed to rebuild its state, and stale outputs are dropped by request and step
+identifiers. We compare the output with single-process inference and report token latency,
+throughput and transferred bytes.
 
 Pipeline model parallelism splits a model by layers and sends activations from one stage to the
-next, as in GPipe~\cite{gpipe}; Megatron-LM~\cite{megatron} splits the work inside each layer
-instead. Our model would fit on one machine. We split it to exercise the distributed mechanisms,
-and the smaller laptop forces a memory-aware split.
+next, as in GPipe~\cite{gpipe}. Megatron-LM~\cite{megatron} splits the work inside each layer.
+Our model would fit on one machine, so the split is there to exercise the distributed parts. The
+smaller laptop still limits how many layers it can take.
 
 We built a gateway, two stage workers, a supervisor per laptop and a fault injector in Python
 with PyTorch~\cite{pytorch} and gRPC~\cite{grpc}. Every number below comes from a script and its run
-record; the timed results come from one two-laptop session on 2026-12-01. The split equals one process on each host
-and agrees with it across hosts. The pipeline is slower than one process at every concurrency
-we ran. Every repeat of a killed stage recovered with the fault-free tokens, and at twice the
+record, and the timed results come from one two-laptop session on 2026-12-01. On each host the
+split gives the same tokens as one process, and across the hosts the tokens agree. The pipeline
+is slower than one process at every concurrency we ran. Every repeat of a killed stage recovered with the fault-free tokens, and at twice the
 measured capacity the admission queue never grew past 8 with the bound on.
 
 \section{System design}
@@ -93,8 +91,11 @@ starts its worker and restarts it after any exit, with a growing pause of 0, 0.5
 \begin{figure}[!t]
 \centering
 \includegraphics[width=\columnwidth]{architecture.pdf}
-\caption{Placement and links. Solid arrows carry requests, steps and results; dashed arrows are
-registration, heartbeats and supervision.}
+\caption{Placement of the processes, with the even split $k = 15$. Solid arrows are gRPC
+streams: token ids from the gateway to Stage~0, activations ($576 \times 4$~B per position) to
+Stage~1, tokens back to the gateway and on to the client. The dashed arrow is the heartbeat
+stream, which also carries registration, Nacks, route updates and Frees; Stage~1 has one too (not
+drawn). Each supervisor starts and restarts its worker.}
 \label{fig:arch}
 \end{figure}
 
@@ -134,8 +135,9 @@ at \code{start\_pos} 0, then one token per step.
 \begin{figure}[!t]
 \centering
 \includegraphics[width=\columnwidth]{decode_sequence.pdf}
-\caption{Prefill and decode of one request. Every message carries request id, attempt and
-step.}
+\caption{Prefill and decode of one request. Every step message carries the request id
+(rid), attempt, step, \code{start\_pos} and \code{budget\_ms}; every result carries rid,
+attempt, step and the Stage~1 epoch.}
 \label{fig:decode}
 \end{figure}
 
@@ -143,12 +145,13 @@ step.}
 
 \subsection{Ordering and KV state}
 
-Each request is strictly sequential; requests interleave freely. Each stage checks that the step
+Steps within one request run strictly in order, while different requests interleave freely.
+Each stage checks that the step
 rises per request and attempt, and the gateway checks the hop out of Stage~1. Each request id has
 its own KV cache on each stage. A message whose \code{start\_pos} equals the cached length
-appends; a lower one truncates and then appends; a higher one is refused with a \code{GAP} Nack,
-which makes the gateway replay. Truncating at a message boundary and then appending is bitwise
-equal to a fresh run. A Free releases the cache on both stages.
+appends. A lower one truncates the cache and then appends. A higher one is refused with a
+\code{GAP} Nack, and the gateway replays the request. Truncating at a message boundary and then
+appending gives bitwise the same cache as a fresh run. A Free releases the cache on both stages.
 
 \subsection{Fencing and the result filter}
 
@@ -158,8 +161,8 @@ attempt is not older than the newest one that used the cache (\code{STALE\_ATTEM
 gateway, a result is accepted only when its request is running and its attempt, step and epoch
 match the attempt, the awaited step and the live epoch of Stage~1. Anything else is dropped and
 counted by reason (\code{stale\_attempt}, \code{stale\_epoch}, \code{duplicate} and others). Only
-accepted results reach the client, so delivery is exactly once although computation is at least
-once.
+accepted results reach the client. A token may be computed more than once, but the client
+receives it exactly once.
 
 \subsection{Detection, restart and replay}
 
@@ -180,9 +183,12 @@ whole path, including a late output from the old epoch.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.62\textwidth]{recovery_sequence.pdf}
-\caption{Recovery of Stage~1: detection, epoch bump, respawn, registration, replay, and a late
-output of the resumed old process dropped as stale.}
+\includegraphics[width=0.5\textwidth]{recovery_sequence.pdf}
+\caption{Recovery of Stage~1. The gateway detects the death by \code{stream\_break} or
+\code{heartbeat\_timeout}, marks epoch $e$ dead and bumps every request to attempt $a+1$. The
+new worker registers and gets epoch $e+1$, and the request is replayed with the replay flag. A
+late token of the resumed old process still carries attempt $a$ and is dropped as
+\code{stale\_attempt}.}
 \label{fig:recovery}
 \end{figure*}
 
@@ -196,13 +202,14 @@ the sender through gRPC flow control. KV admission reserves each request's maxim
 against a KV budget derived from Host~B's 0.7~GiB worker budget (254.2~MiB at $k = 15$,
 computed).
 
-Every failure-handling claim has an automated test that injects the fault (kill, suspend and
-resume, slow step, lost or delayed hop message, both stages killed together). The fault suite
-passed on Host~B with 129 tests passed and 1 skipped; Host~A passed 102, on an earlier test set.
+Each failure-handling claim has an automated test that injects its fault: a kill, a suspend and
+resume, a slow step, a lost or delayed hop message, or both stages killed together. The fault
+suite passed on Host~B with 129 tests passed and 1 skipped; Host~A passed 102, on an earlier test set.
 
 \section{Experimental setup}\label{sec:setup}
 
-The two laptops are those of Section~II-A. Host~A has 12 physical cores and Host~B 6. Host~B's
+Abhinav Borah ran Host~A and \memberBname{} ran Host~B, the laptops of Section~II-A. Host~A has
+12 physical cores and Host~B has 6. Host~B's
 worker has a budget of 0.7~GiB peak RSS for the whole worker process; with other programs closed
 its available memory had a minimum of 1.28~GiB (60 samples). Each stage used 6 threads. Both
 hosts run the same PyTorch version from one lockfile.
@@ -212,8 +219,8 @@ round trip of 17.36~ms and a p95 of 69.44~ms. Host~B's launchers measured median
 46.81~ms to the gateway and 12.16 to 62.29~ms to Stage~1 over 16 launches. All latencies are taken
 at the gateway on one clock.
 
-The run discipline was to close other programs and keep both laptops on the charger. On Host~B
-this was not fully kept: the editor stayed open for the whole session, and Edge (about 263~MiB)
+Our rule was to close other programs and keep both laptops on the charger. We did not fully keep
+it on Host~B: the editor stayed open for the whole session, and Edge (about 263~MiB)
 and Chrome (about 680~MiB) were open when sampled. Host~B had 0.57~GiB available at the start of
 the X2 pipeline launch. Chrome and Edge were closed before the second X9 memory record. The X2,
 X4, X7 and X9 timings carry this condition.
@@ -229,7 +236,8 @@ over the full vocabulary. This is bit-exact equality, on one host, fp32, batch 1
 Across the laptops (split 15, 50 prompts, 800 tokens), 50 of 50 prompts and 800 of 800 tokens
 agreed with each host's reference, with a maximum logit difference of 6.29e-05 against Host~A and
 3.05e-05 against Host~B, and 0 failed requests. Host~A is arm64 and Host~B is x86-64, so the low
-bits of the logits differ, and we claim agreement here, never bit-exact equality.
+bits of the logits differ, so across hosts we report agreement and make no claim of bit-exact
+equality.
 
 \subsection{X2: throughput against concurrency}
 
@@ -476,9 +484,9 @@ alone (840.1~MiB) exceed Host~B's budget.
 
 \section{Conclusion}
 
-The two-stage pipeline gives the same tokens as one process on each host and agrees across the
-two laptops on 800 of 800 tokens. It keeps per-request order, rebuilds KV state by replay after a
-stage is killed, and drops late outputs of an old epoch, so the client sees each step once. The
+On each host our two-stage pipeline gives the same tokens as one process, and across the two
+laptops 800 of 800 tokens agree. After a stage is killed, replay rebuilds the KV state, and the
+gateway drops late outputs of the old epoch, so the client sees each step once. The
 admission bound held the queue at 8 under overload. On a 135M model over Wi-Fi the pipeline is
 slower than one process. Its throughput rises 2.5 times from concurrency 1 to 8, and moving
 layers to the faster host raised it at concurrency 4 from
