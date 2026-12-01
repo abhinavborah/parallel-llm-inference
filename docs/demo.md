@@ -37,16 +37,25 @@ history of each component.
 
 ## Setup (about 10 minutes, before the audience)
 
-1. Follow "Session checklist" in `docs/running.md`, steps 1 to 9, in order. Step 9 gives the round
-   trip in ms; note it for the fallback commands (`--rtt-ms`). Steps 5 and 6 below replace
-   its step 10: start the launchers only once, with the demo's options.
-2. In `config/hosts.local.toml` on both laptops, set `[supervisor0]` to the Windows laptop's
-   address and `[supervisor1]` to the Mac's (or delete both tables). Otherwise Kill, Freeze,
-   Unfreeze and the memory panel fail for Stage 0.
-3. Keep `[dashboard]` at `127.0.0.1`. The dashboard and `pllm.client` run on the Mac only:
-   their channels to the gateway have no keepalive, and the dashboard has no authentication.
-4. Windows firewall (college Wi-Fi): the inbound rule under "Windows setup" in `docs/running.md` for
-   TCP 50051 and 50061, limited to the Mac's address.
+1. Follow "Session checklist" in `docs/running.md`, steps 1 to 5 (power and Wi-Fi settings).
+2. On each laptop run `pllm.setup` (see "Quick setup" in `docs/running.md`):
+
+   ```
+   # Windows
+   uv run python -m pllm.setup --role b --peer <Mac IP> --network college-wifi --probe
+   # Mac
+   uv run python -m pllm.setup --role a --peer <Windows IP> --network college-wifi --probe
+   ```
+
+   The hosts file it writes has `[supervisor0]` on the Windows laptop's address,
+   `[supervisor1]` on the Mac's and `[dashboard]` at `127.0.0.1`; check that the `Layout:` line
+   is the same on both laptops. The probe gives the round trip in ms; note it for the fallback
+   commands (`--rtt-ms`). The dashboard and `pllm.client` run on the Mac only: their channels
+   to the gateway have no keepalive, and the dashboard has no authentication.
+3. Windows firewall (college Wi-Fi): if the Mac's address changed since the rule was added,
+   run the `New-NetFirewallRule` line that `pllm.setup` printed, from an administrator
+   PowerShell, and remove the old rule.
+4. In every terminal used below, set `PLLM_CONFIG` as `pllm.setup` printed.
 5. Start Stage 0 on Windows:
 
    ```
@@ -61,7 +70,7 @@ history of each component.
 
 7. Open `http://127.0.0.1:50080/` on the Mac. Both stages show alive with an epoch, and free
    memory shows for both laptops. If a laptop shows "supervisor unreachable", recheck steps 2
-   and 4.
+   and 3.
 8. Send one warm-up prompt with Send.
 9. Open a second Mac terminal for `pllm.client`, and keep the Windows launcher terminal
    visible (on its own screen or shared). Member B presents from the Mac screen.
