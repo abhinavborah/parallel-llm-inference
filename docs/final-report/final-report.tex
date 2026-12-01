@@ -52,14 +52,14 @@ from 28.6 tokens/s at the even split to 45.6 at $k = 8$ and 45.1 at the chosen $
 repeats spread from 25.9 to 55.1.}
 
 \medskip
-\noindent Distributed Systems course project, topic 38, IIIT Hyderabad.
+\noindent Distributed Systems course project, Parallel LLM Inference, IIIT Hyderabad.
 
 \vspace{2pt}
 \noindent\textbf{Code:} {\small\url{https://github.com/abhinavborah/parallel-llm-inference}}
 
 \section{Introduction}
 
-Topic 38 of the course spec~\cite{spec} asks for pipeline inference of a small language model
+The course project on parallel LLM inference~\cite{spec} asks for pipeline inference of a small language model
 across two worker processes. The layers are split between the workers, and activations travel
 over RPC. Each request must keep its order and its KV-cache state. Bounded queues, timeouts and
 optional micro-batching should keep both stages busy. When a worker fails, it is restarted and
@@ -429,7 +429,7 @@ off & 8 & 120 & 0  & 0.90 & 71115.61 & 58 \\
 
 A stage can run up to $B$ waiting decode steps of different requests in one model call, waiting
 at most $W$~ms for more. It is off by default ($B = 1$, $W = 0$), and prompt and replay steps
-stay at batch 1. X8 ran on the two laptops from a draft pull request: 16 requests at once,
+stay at batch 1. X8 ran on the two laptops: 16 requests at once,
 128-token prompts, 32 new tokens, 3 repeats per setting and 16 credits, so its rows are compared
 with their own $B = 1$ and not with X2 (Table~\ref{tab:x8}). Throughput rose from 30.0 to
 55.1~tok/s and TPOT p50 fell from 417 to 174~ms. $B = 4$ and 8 are within each other's spread, and
@@ -502,7 +502,7 @@ the even split; $K = 4$ is the chosen one.}
 \section{Limitations}
 
 \begin{itemize}
-\item X8 ran from a draft pull request. The batch size each model call got is not recorded, only
+\item The batch size each model call got is not recorded, only
 the setting, and Host~B's peak RSS under batching was not measured.
 \item The gateway is a single point of failure. It holds the token history, the request table
 and the epochs, with no durable log; only workers are restarted.

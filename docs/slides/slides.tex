@@ -58,7 +58,7 @@
   grid style={draw=hair}, legend cell align=left}}
 
 \title{Pipeline-parallel LLM inference with fault recovery}
-\date{2026-12-01}
+\date{}
 
 \begin{document}
 
@@ -72,15 +72,14 @@
     Abhinav Borah\\[1mm]
     \memberBname\par
     \vspace{6mm}
-    Distributed Systems, project topic 38\\[1mm]
-    IIIT Hyderabad\\[1mm]
-    2026-12-01
+    Distributed Systems course project: Parallel LLM Inference\\[1mm]
+    IIIT Hyderabad
   \end{center}
   \vspace{10mm}
   \redbar
 \end{frame}
 
-\begin{frame}{Topic 38 and what we built}
+\begin{frame}{What the project asks, and what we built}
   \renewcommand{\arraystretch}{1.35}
   \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.48\textwidth}@{}}
     \toprule
@@ -94,7 +93,7 @@
     Micro-batching (optional) & Built; 30 to 55 tok/s (X8) \\
     \bottomrule
   \end{tabular}
-  \note{Topic 38. The model is SmolLM2-135M-Instruct, CPU fp32, greedy decoding, split at k = 15. It would fit on one laptop; we split it to show the distributed parts. Fencing uses request id, attempt, step and epoch. The gateway runs at most 14 requests, with an admission queue of 8, 8 credits for steps in flight, and a stage inbox of 16 messages per stream. Deadlines use the gateway clock only. Micro-batching (X8) runs up to B decode steps in one model call; it is off by default, and prompt and replay steps stay at batch 1.}
+  \note{The model is SmolLM2-135M-Instruct, CPU fp32, greedy decoding, split at k = 15. It would fit on one laptop; we split it to show the distributed parts. Fencing uses request id, attempt, step and epoch. The gateway runs at most 14 requests, with an admission queue of 8, 8 credits for steps in flight, and a stage inbox of 16 messages per stream. Deadlines use the gateway clock only. Micro-batching (X8) runs up to B decode steps in one model call; it is off by default, and prompt and replay steps stay at batch 1.}
 \end{frame}
 
 \begin{frame}{Architecture}
@@ -234,7 +233,7 @@
     \item \#42: Host B paged under overload (306 disk faults) with the editor open; bounds held
     \item X6 on Stage 1 only; X7 one run per setting; one session on shared Wi-Fi
   \end{itemize}
-  \note{X8 ran from a draft pull request; the batch size each call got and Host B's peak RSS under batching were not recorded. A batched single process on Host A reached 202.6 tok/s at B = 8. All timed results come from one session on 2026-12-01. Host B had other programs open and 0.57 GiB free at the X2 launch. The 5.0 s heartbeat timeout is tuned for this network. In the X2 cell, the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; no stage was declared dead, so nothing was replayed, and the rerun of that cell completed 32 of 32. In \#42, the worker's disk-fault count rose by 306 while Windows trimmed it under the memory pressure of the whole laptop; the worker stayed far below its budget. No port has authentication.}
+  \note{The batch size each call got and Host B's peak RSS under batching were not recorded. A batched single process on Host A reached 202.6 tok/s at B = 8. All timed results come from one session on 2026-12-01. Host B had other programs open and 0.57 GiB free at the X2 launch. The 5.0 s heartbeat timeout is tuned for this network. In the X2 cell, the Stage 0 to Stage 1 stream stalled past the 8 s keepalive; no stage was declared dead, so nothing was replayed, and the rerun of that cell completed 32 of 32. In \#42, the worker's disk-fault count rose by 306 while Windows trimmed it under the memory pressure of the whole laptop; the worker stayed far below its budget. No port has authentication.}
 \end{frame}
 
 \begin{frame}{Conclusion}
