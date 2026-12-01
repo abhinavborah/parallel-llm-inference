@@ -3,39 +3,34 @@ skinparam monochrome true
 skinparam shadowing false
 skinparam NoteBackgroundColor #F2F2F2
 skinparam ParticipantBackgroundColor #E6E6E6
-skinparam RectangleBackgroundColor #F2F2F2
-skinparam ActorBackgroundColor #E6E6E6
 skinparam dpi 200
 skinparam defaultFontName Helvetica
-skinparam defaultFontSize 12
-skinparam sequenceMessageAlign center
+skinparam defaultFontSize 14
+skinparam sequenceMessageAlign left
 hide footbox
 
 participant Client as c
-participant "Gateway\n(Host A)" as g
-participant "Stage 0\n(Host B)" as s0
-participant "Stage 1\n(Host A)" as s1
+participant Gateway as g
+participant "Stage 0" as s0
+participant "Stage 1" as s1
 
-c -> g : Generate(prompt, max_tokens, timeout_ms)
-note over g : assign rid, attempt = 1\nadmit or refuse (RESOURCE_EXHAUSTED)
+c -> g : Generate(prompt)
+note over g : new rid, attempt 1
 
-== Prefill ==
-g -> s0 : Steps(rid, attempt 1, step 0,\nstart_pos 0, prompt token ids, budget_ms)
-note over s0 : check epoch, sender, attempt\nappend to KV of rid
-s0 -> s1 : Steps(rid, attempt 1, step 0,\nactivations [len x 576] fp32)
-note over s1 : append to KV of rid\nargmax over vocabulary
-s1 -> g : Push(rid, attempt 1, step 0, epoch, token)
-note over g : result filter: rid, attempt,\nstep, epoch must match
-g -> c : Token(step 0)
+== Prefill, step 0 ==
+g -> s0 : prompt token ids
+s0 -> s1 : activations
+s1 -> g : token
+g -> c : token
 
-== Decode, one token per step ==
-loop step 1 to max_tokens minus 1
-  g -> s0 : Steps(rid, attempt 1, step n,\nstart_pos = cached length, 1 token)
-  s0 -> s1 : Steps(rid, attempt 1, step n,\nactivation [1 x 576])
-  s1 -> g : Push(rid, attempt 1, step n, epoch, token)
-  g -> c : Token(step n)
+== Decode, steps 1 to max_tokens minus 1 ==
+loop
+  g -> s0 : last token
+  s0 -> s1 : activation
+  s1 -> g : token
+  g -> c : token
 end
 
-g -> s0 : Free(rid) on heartbeat stream
-g -> s1 : Free(rid) on heartbeat stream
+g -> s0 : Free(rid)
+g -> s1 : Free(rid)
 @enduml

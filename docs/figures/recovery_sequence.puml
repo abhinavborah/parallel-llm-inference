@@ -3,44 +3,36 @@ skinparam monochrome true
 skinparam shadowing false
 skinparam NoteBackgroundColor #F2F2F2
 skinparam ParticipantBackgroundColor #E6E6E6
-skinparam RectangleBackgroundColor #F2F2F2
-skinparam ActorBackgroundColor #E6E6E6
 skinparam dpi 200
 skinparam defaultFontName Helvetica
-skinparam defaultFontSize 12
-skinparam sequenceMessageAlign center
+skinparam defaultFontSize 14
+skinparam sequenceMessageAlign left
 hide footbox
 
-participant "Gateway" as g
+participant Gateway as g
 participant "Stage 0" as s0
-participant "Stage 1\nold, epoch e" as old
-participant "Supervisor A" as sup
-participant "Stage 1\nnew, epoch e+1" as new
-
-note over g, old : request rid at attempt a, steps 0 to 19 sent to the client
+participant "Old Stage 1\nepoch e" as old
+participant Supervisor as sup
+participant "New Stage 1\nepoch e+1" as new
 
 == Failure and detection ==
-old -> old : killed, or suspended
-g ->x old : heartbeat stream breaks (stream_break)\nor no Beat for 5.0 s (heartbeat_timeout)
-note over g : epoch e declared dead, never revived\nattempt of every request: a + 1
+old -> old : killed or\nsuspended
+g ->x old : stream break\nor 5 s timeout
+note over g : epoch e dead\nattempt a+1
 
-== Respawn and re-registration ==
-sup -> new : respawn worker
-note over new : load layers 15 to 29
-new -> g : Register(stage 1, layers, weights sha256)
+== Respawn ==
+sup -> new : start worker
+new -> g : Register
 g -> new : epoch e+1
-g -> s0 : RouteUpdate(stage 1 = new, epoch e+1)
+g -> s0 : route update
 
-== Replay ==
-g -> s0 : Steps(rid, attempt a+1, step 0,\nstart_pos 0, prompt, replay flag)
-s0 -> new : Steps(rid, attempt a+1, activations)
-new -> g : Push(rid, attempt a+1, step 0)
-note over g : replayed steps 0 to 19 compared with history,\nnot sent to the client again
-g -> s0 : one single-token Steps per token already sent
-note over g : step 20 onward goes to the client as usual
+== Replay, attempt a+1 ==
+g -> s0 : prompt, then sent tokens
+s0 -> new : activations
+new -> g : tokens
+note over g : checked against history\nnot sent again
 
-== Late output of the old incarnation ==
-old -> old : resumed
-old -> g : Push(rid, attempt a, step k, epoch e)
-note over g #lightgray : dropped as stale (stale_attempt or stale_epoch)\nclient gets each step once
+== Late output ==
+old -> g : token, attempt a
+note over g : dropped as stale
 @enduml

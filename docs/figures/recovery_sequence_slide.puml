@@ -1,0 +1,25 @@
+@startuml
+skinparam monochrome true
+skinparam shadowing false
+skinparam NoteBackgroundColor #F2F2F2
+skinparam ParticipantBackgroundColor #E6E6E6
+skinparam dpi 200
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 15
+skinparam sequenceMessageAlign left
+hide footbox
+
+participant Gateway as g
+participant "Stage 0" as s0
+participant "Old Stage 1" as old
+participant "New Stage 1" as new
+
+g ->x old : stream break\nor 5 s timeout
+note over g : epoch dead, attempt + 1
+new -> g : Register, new epoch
+g -> s0 : replay prompt and tokens
+s0 -> new : activations
+new -> g : tokens, not resent
+old -> g : late token, old attempt
+note over g : dropped as stale
+@enduml
