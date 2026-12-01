@@ -65,12 +65,17 @@ history of each component.
 6. Start the gateway, Stage 1 and the dashboard on the Mac:
 
    ```
-   uv run python -m pllm.launch smollm2-135m --roles gateway stage1 --dashboard --heartbeat-timeout 5 --threads <Mac n>
+   uv run python -m pllm.launch smollm2-135m --roles gateway stage1 --dashboard --batch-control --heartbeat-timeout 5 --threads <Mac n>
    ```
 
-7. Open `http://127.0.0.1:50080/` on the Mac. Both stages show alive with an epoch, and free
-   memory shows for both laptops. If a laptop shows "supervisor unreachable", recheck steps 2
-   and 3.
+   `--batch-control` lets the dashboard's "Micro-batch size" buttons change the batch size
+   while the system runs. `--dashboard` does not turn it on. Without it the buttons are
+   disabled and the page says the size is fixed. It starts at 1.
+
+7. Open `http://127.0.0.1:50080/` on the Mac. The Pipeline panel shows three boxes, Gateway,
+   Stage 0 and Stage 1. Both stage boxes show ALIVE with an epoch, "worker running" and the
+   free memory of their laptop. If a box shows "supervisor unreachable", recheck steps 2
+   and 3. "Micro-batch size" under Send shows "In use: 1".
 8. Send one warm-up prompt with Send.
 9. Open a second Mac terminal for `pllm.client`, and keep the Windows launcher terminal
    visible (on its own screen or shared). Member B presents from the Mac screen.
@@ -107,7 +112,7 @@ Member B shows:
 
   `worker_rss_bytes` now, `worker_peak_rss_bytes` the lifetime peak (Windows reports it),
   `free_ram_bytes` the laptop's free memory.
-- The free memory of both laptops on the dashboard's Stages panel.
+- The free memory of both laptops in the Stage 0 and Stage 1 boxes of the dashboard.
 
 Member A shows: the gateway's `KV admission: budget ...` line from its start, in the Mac
 launcher terminal. For SmolLM2 at k = 15 it is 254.2 MiB, 23,040 bytes per position, 11,570
@@ -130,7 +135,8 @@ uv run python -m pllm.reference smollm2-135m --text "The capital of France is" -
 ```
 
 Audience sees: the same tokens. Across two laptops the claim is agreement of tokens, not
-bitwise equality. Then Member A shows the X1b summary: sequence and token agreement of the
+bitwise equality. Keep the micro-batch size at 1 for this segment: with a larger batch the
+results agree with batch 1 but are not claimed equal. Then Member A shows the X1b summary: sequence and token agreement of the
 pipeline against each host's reference.
 
 Member B shows the X1a summary line: the split against the single process at split points 1,
@@ -143,13 +149,20 @@ Fallback: the stored X1a and X1b result files in `runs/`. They need no network.
 
 Member B, on the dashboard:
 
-1. Set tokens to 64 and press Send 8 at once. The 8 cards stream together; each request's
-   tokens stay in order.
+1. Set Max tokens to 64 and press Send 8 at once. The 8 cards under Requests stream
+   together; each ends with "64 tokens, steps 0 to 63 each once".
 2. Press Flood (40). The gateway runs 14 requests, queues 8 and refuses the rest at once with
-   RESOURCE_EXHAUSTED.
+   RESOURCE_EXHAUSTED. The burst summary above the cards reads "40 sent: 22 served, 18 refused
+   (RESOURCE_EXHAUSTED)", with live counts of streaming, waiting, done and refused. The
+   refused ids are listed in one line under it, so the served cards stay on screen. To pick
+   another count, type it in N (1 to 100) and press Send N; the page starts at most 64 at
+   once and the summary says how many it did not start.
+3. Optional, if time allows: press 4 under "Micro-batch size". The Gateway box shows
+   "micro-batch 4" once the gateway applies it, and Events lists the change. Press Send 8 at
+   once again, then press 1 to go back.
 
-Audience sees: requests running at most 14, queued at most 8, steps in flight at most 8 (the
-credits), the "Rejected" tile rising, and no request hanging.
+Audience sees: in the Gateway box, Running at most 14, Queued at most 8 and Steps in flight
+at most 8 (the credits); the "Rejected" counter rising, and no request hanging.
 
 Member A: KV admission reserves memory for each request before it queues. At these sizes it
 does not bind; it binds with long requests (for example 6 requests of 2,000 positions: the
@@ -180,8 +193,13 @@ from step 0 and is checked against the tokens already sent. The gateway writes o
 line per request, with the time in four parts, to its metrics file, not the terminal;
 segment 6 shows them (`recovery.csv` in the report).
 
-Audience sees: Stage 0 dead, then alive with a higher epoch. The client stream pauses and
-continues with no repeated or missing token. The "Duplicate tokens delivered" tile stays 0.
+Audience sees: the Stage 0 box turns red with DEAD and "worker starting", and the links to it
+turn red. Each running card shows "Stage 0 dead, waiting" where its stream stopped. Then
+Stage 0 is ALIVE with a higher epoch and one more restart, and each card shows "resumed at
+step N after ... s, next step in order". Events lists each step with its time. The client
+stream pauses and continues with no repeated or missing token. The "Duplicate tokens
+delivered" counter stays 0. The page does not see the replay itself: the gateway replays
+inside, and the cards show that the stream went on with the next step.
 
 Fallback: the recorded run. Backup, during questions only: run X5 once on Stage 0 against
 the live system. It first runs its own fault-free reference, so it takes a few minutes:
@@ -192,13 +210,14 @@ uv run python -m pllm.x5 smollm2-135m --metrics runs/<gateway>.metrics.jsonl --s
 
 ### 5. Fencing, live suspend (Member B 2, Member A 0.5; 2.5 minutes)
 
-Start a long request again, as in segment 4. Then Member B presses Freeze on Stage 0.
+Start a long request again, as in segment 4. Then Member B presses Freeze on Stage 0. The
+Stage 0 box turns amber with "worker frozen", and its "Last beat" age grows.
 
 Member A: Stage 0 still has a live process, so its supervisor does nothing. No Beat comes
 for 5 s (`--heartbeat-timeout 5`), so the gateway declares the epoch dead and bumps every
 running request's attempt. The requests wait for a new Stage 0.
 
-Cue: Member B presses Unfreeze as soon as Stage 0 shows dead, before 8 s. After 8 s
+Cue: Member B presses Unfreeze as soon as the Stage 0 box shows DEAD, before 8 s. After 8 s
 keepalive closes the frozen worker's connections, and any outputs it held are lost instead
 of arriving late.
 
@@ -207,9 +226,10 @@ so the gateway's result filter drops it. The resumed process is then told it is 
 next Beat, exits, and its supervisor starts a new one. The new Stage 0 registers with a higher
 epoch, and the requests replay and finish.
 
-Audience sees: the "Stale outputs dropped" tile rises (its hover lists `stale_attempt`) when a
-late output arrives, "Duplicate tokens delivered" stays 0, and the request ends with its full
-output.
+Audience sees: the "Stale outputs dropped" counter rises (its hover lists `stale_attempt`,
+and Events shows "1 stale output dropped (stale_attempt)") when a late output arrives.
+"Duplicate tokens delivered" stays 0, and the request ends with its full output. Stale drops
+are counted for the whole gateway, so they show in Events, not on one request's card.
 
 What this shows, stated as it is: live, the late outputs are rejected by their attempt. A
 late output is not certain: a frozen worker that held no step sends none. The epoch checks
@@ -257,7 +277,7 @@ Fallback: the files are on the Mac; nothing needs the network.
    Mac, `unset PLLM_CONFIG`, then:
 
    ```
-   uv run python -m pllm.launch smollm2-135m --dashboard --heartbeat-timeout 5
+   uv run python -m pllm.launch smollm2-135m --dashboard --batch-control --heartbeat-timeout 5
    ```
 
    Say that both stages are now on one host.

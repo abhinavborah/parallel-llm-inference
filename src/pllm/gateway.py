@@ -1689,7 +1689,7 @@ def main(argv: list[str] | None = None) -> None:
         from pllm import dashboard  # only when asked for: a plain gateway does not load it
 
         try:
-            page = dashboard.from_config(gateway)
+            page = dashboard.from_config(gateway, batch_control=args.batch_control)
         except (OSError, ValueError) as err:
             recorder.finish()
             parser.error(f"cannot start the dashboard: {err}")

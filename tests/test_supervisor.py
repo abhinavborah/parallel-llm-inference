@@ -22,7 +22,7 @@ import grpc
 import psutil
 import pytest
 
-from pllm import config, control, faults, wire
+from pllm import config, control, faults, supervisor, wire
 from pllm.control import ControlService, ExpectedModel, Registry
 from pllm.models import MODELS_DIR, sha256_of
 from pllm.proto import protocol_pb2_grpc
@@ -347,6 +347,7 @@ def test_the_control_port_applies_kill_suspend_and_resume(tmp_path, running):
         pid = sup.pid
         assert call(port, "GET", "/status")[1]["state"] == "running"
         assert call(port, "GET", "/status")[1]["free_ram_bytes"] > 0  # for the dashboard
+        assert call(port, "GET", "/status")[1]["os"] in ("macOS", "Windows", "Linux")
         memory = call(port, "GET", "/status")[1]
         assert memory["worker_rss_bytes"] > 0  # the worker's own, for the Host B budget
         if sys.platform == "win32":  # the Host B budget is read from this lifetime peak
@@ -792,3 +793,18 @@ def test_the_hop_delay_control_is_passed_to_a_stage_1_worker_only(capsys):
     with pytest.raises(SystemExit):
         main(["smollm2-135m", "--stage", "0", "--hop-delay-control"])
     assert "--stage 1 only" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "system, name",
+    [
+        ("Darwin", "macOS"),
+        ("Windows", "Windows"),
+        ("Linux", "Linux"),
+        ("FreeBSD", "FreeBSD"),
+        ("", "unknown"),
+    ],
+)
+def test_the_operating_system_is_named_for_the_dashboard_not_by_hostname(system, name):
+    assert supervisor.os_name(system) == name
+    assert supervisor.os_name() in ("macOS", "Windows", "Linux")  # the hosts we run on
