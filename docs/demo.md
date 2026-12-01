@@ -143,7 +143,11 @@ Member B, on the dashboard:
 1. Set Max tokens to 64 and press Send 8 at once. The 8 cards under Requests stream
    together; each ends with "64 tokens, steps 0 to 63 each once".
 2. Press Flood (40). The gateway runs 14 requests, queues 8 and refuses the rest at once with
-   RESOURCE_EXHAUSTED.
+   RESOURCE_EXHAUSTED. The burst summary above the cards reads "40 sent: 22 served, 18 refused
+   (RESOURCE_EXHAUSTED)", with live counts of streaming, waiting, done and refused. The
+   refused ids are listed in one line under it, so the served cards stay on screen. To pick
+   another count, type it in N (1 to 100) and press Send N; the page starts at most 64 at
+   once and the summary says how many it did not start.
 3. Optional, if time allows: press 4 under "Micro-batch size". The Gateway box shows
    "micro-batch 4" once the gateway applies it, and Events lists the change. Press Send 8 at
    once again, then press 1 to go back.
