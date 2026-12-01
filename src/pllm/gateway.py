@@ -965,8 +965,8 @@ class Gateway(
         if full:
             context.abort(
                 grpc.StatusCode.RESOURCE_EXHAUSTED,
-                f"the gateway is running {self.max_running} requests and {self.max_queued} "
-                "more are waiting, its limits; try again later",
+                f"the gateway is full: {self.max_running} requests running and "
+                f"{self.max_queued} waiting; try again later",
             )
         while not ticket.wait(POLL_SECONDS):
             expired = time.monotonic() >= deadline

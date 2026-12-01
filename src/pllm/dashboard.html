@@ -245,7 +245,7 @@ function buildStage(stage) {
   const list = el("dl");
   const fields = {};
   for (const [key, label] of [["epoch", "Epoch"], ["addr", "Address"], ["beat", "Last beat"],
-      ["worker", "Worker"], ["ram", "Free RAM"]]) {
+      ["worker", "Worker"], ["ram", "Laptop free RAM"]]) {
     list.append(el("dt", "", label));
     fields[key] = el("dd", "", "n/a");
     list.append(fields[key]);
@@ -369,7 +369,7 @@ tile("flight", "Steps in flight");
 tile("rate", "Tokens per second");
 tile("rejects", "Rejected");
 tile("stale", "Stale outputs dropped");
-tile("dups", "Duplicate tokens (always 0)");
+tile("dups", "Duplicate tokens delivered (0 means exactly once)");
 tile("ram", "Gateway laptop free RAM");
 
 for (const button of document.querySelectorAll("button[data-mode]")) {
