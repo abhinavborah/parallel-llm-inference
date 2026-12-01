@@ -58,7 +58,7 @@ Also:
 
 - **Host B memory is tight.** The worker budget is 0.7 GiB peak RSS. The clean measurement of available memory gave a minimum of 1.28 GiB (2026-11-03, 60 samples); a reading with other programs open gave a minimum of 0.73 GiB (2026-11-07). Memory pressure and paging on Host B were reported during the first runs on the college Wi-Fi (#60, #124), so runs need other programs closed.
 - **The network is shared Wi-Fi.** The first college Wi-Fi probes on 2026-11-26 had p95 round trips from 16 to 120 ms, with both laptops on battery (section 8.3). Later probes the same day were higher (p95 up to 179 ms, not yet on a closed issue). #123 requires a plugged-in rerun before timed runs; Host A's side was run (not yet on a closed issue) and Host B's is pending (#62).
-- **Failure detection is tuned for one network.** The heartbeat timeout default of 2.0 s was set from beat gaps on one laptop. Runs on the college Wi-Fi use `--heartbeat-timeout 5` until #124 is settled. A stage whose heartbeat stream breaks is treated as dead even if the process is fine, so a network blip costs a respawn and a weight reload.
+- **Failure detection is tuned for one network.** The heartbeat timeout default of 5.0 s was set from beat gaps measured across both laptops on the college Wi-Fi (largest 2406 ms, #124, one session); the same session had one stall of 8 s or more on the Stage 0 to Stage 1 stream, so a stall that long can happen, and another network needs its own measurement. A stage whose heartbeat stream breaks is treated as dead even if the process is fine, so a network blip costs a respawn and a weight reload.
 - **No authentication.** No port has authentication. The Windows firewall rule limits the Stage 0 and supervisor ports to the other laptop's address; the ports on the Mac are open to the Wi-Fi.
 - **One model presented.** All presented runs use SmolLM2-135M (#61). Qwen3-0.6B is pinned and its forward pass is tested, but its Stage 0 weights alone (840.1 MiB, computed from the checkpoint's tensor shapes) exceed the Host B budget.
 - **Not built:** micro-batching (#40), partial replay (X10, decided against in #51), gateway durability, discovery and pairing, the toxiproxy cross-check for X4.
@@ -154,7 +154,7 @@ A result is accepted only when its request is running and its attempt, step and 
 | Path | Fires when | Effect |
 |---|---|---|
 | `stream_break` | the heartbeat stream of the latest registration ends | epoch declared dead |
-| `heartbeat_timeout` | no Beat for the heartbeat timeout (default 2.0 s), checked every 0.05 s | epoch declared dead |
+| `heartbeat_timeout` | no Beat for the heartbeat timeout (default 5.0 s), checked every 0.05 s | epoch declared dead |
 | `replaced` | a new registration arrives first | epoch declared dead |
 | `step_deadline` | a step has no result after the step timeout (default 10 s) | record only |
 

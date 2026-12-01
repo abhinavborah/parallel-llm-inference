@@ -634,7 +634,7 @@ metrics file as a line whose `type` is the record's `event`.
 | Path | Fires when | Effect |
 |---|---|---|
 | `stream_break` | the heartbeat stream of the latest registration ends | epoch declared dead |
-| `heartbeat_timeout` | no Beat for `--heartbeat-timeout` seconds (default 2.0, four intervals), checked every 0.05 s | epoch declared dead |
+| `heartbeat_timeout` | no Beat for `--heartbeat-timeout` seconds (default 5.0, ten intervals), checked every 0.05 s | epoch declared dead |
 | `replaced` | a new registration arrives before either of the above | epoch declared dead |
 | `step_deadline` | a step has no result `--step-timeout` seconds after it was sent (default 10), once per step | record only |
 
@@ -660,8 +660,10 @@ Detection records:
   declaration), `route_queued_ns` (null if the neighbour had no stream), `load_ns` (the
   weight load time the new stage reported, or null).
 
-The two default timeouts are provisional: the beat gaps behind the 2.0 s value were measured
-on one laptop only. A laptop that pauses longer, for example while paging, needs a larger
+The 5.0 s heartbeat default comes from the beat gaps of a two-laptop run on the college Wi-Fi
+(2026-12-01): 10 minutes idle and about 45 minutes of load, largest gap 2406 ms, none declared
+(#124). The old 2.0 s default would have declared Stage 0 dead at that gap. The step timeout is
+still provisional. A laptop that pauses longer, for example while paging, needs a larger
 `--heartbeat-timeout`. The `run` line of the metrics file records the values in use.
 
 Every gRPC server and every channel between the processes (registration, heartbeat, the

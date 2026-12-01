@@ -25,8 +25,9 @@ waits for. A dead stage is declared by its stream break or heartbeat timeout any
 record names as suspect (stage and epoch) the stage with the oldest beat past half the
 heartbeat timeout, if there is one.
 
-HEARTBEAT_TIMEOUT_SECONDS and STEP_TIMEOUT_SECONDS are provisional defaults: the beat gaps
-behind them were measured on host A only. The gateway takes both as flags. Tests set
+HEARTBEAT_TIMEOUT_SECONDS comes from beat gaps measured across the two laptops on the college
+Wi-Fi (largest 2.4 s under load, 2026-12-01); STEP_TIMEOUT_SECONDS is still provisional. The
+gateway takes both as flags. Tests set
 heartbeat_timeout_ns and step_timeout_ns on the instance.
 """
 
@@ -41,8 +42,9 @@ from pllm.heartbeat import HEARTBEAT_SECONDS
 
 log = logging.getLogger("pllm.detection")
 
-# Three intervals leave no slack for one late beat; each further one adds to recovery time.
-HEARTBEAT_TIMEOUT_SECONDS = 4 * HEARTBEAT_SECONDS
+# Ten intervals: about twice the largest beat gap measured on the Wi-Fi (2.4 s), below the 8 s
+# keepalive bound. Each further interval adds to recovery time.
+HEARTBEAT_TIMEOUT_SECONDS = 10 * HEARTBEAT_SECONDS
 STEP_TIMEOUT_SECONDS = 10.0  # well above a measured 512-token prefill (0.16 s at most)
 MAX_EVENTS = 4096
 NS = 1_000_000_000
